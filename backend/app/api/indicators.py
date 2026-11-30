@@ -1,0 +1,308 @@
+from datetime import datetime, timezone
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+from app.core.database import get_db
+from app.models.models import (
+    Indicator, IndicatorDataPoint, IndicatorStatusLog, GramPanchayat, User
+)
+from app.schemas.schemas import (
+    IndicatorResponse, IndicatorDataPointResponse, IndicatorDataPointUpdate,
+    IndicatorWeightsUpdateRequest, IndicatorStatusLogResponse, CompositeScoreResponse
+)
+from app.services.scoring_service import (
+    calculate_metric_achievement, recalculate_gp_metrics, compute_composite_pai_score
+)
+from app.services.audit_service import log_audit_event
+from app.api.deps import get_current_user, require_roles
+
+router = APIRouter()
+
+@router.get("", response_model=List[IndicatorResponse])
+def get_all_indicators(db: Session = Depends(get_db)):
+    """List the 10 PAI Theme 4 indicators with English, Tamil, and Hindi titles."""
+    indicators = db.query(Indicator).order_by(Indicator.number).all()
+    return indicators
+
+@router.get("/metrics", response_model=List[IndicatorDataPointResponse])
+def get_current_metrics(gp_id: int = 1, db: Session = Depends(get_db)):
+    """Fetch current metric values and weighted scores for all 10 indicators."""
+    recalculate_gp_metrics(db, gp_id)
+    data_points = db.query(IndicatorDataPoint).filter(IndicatorDataPoint.gp_id == gp_id).all()
+    
+    results = []
+    for dp in data_points:
+        ind = db.query(Indicator).filter(Indicator.id == dp.indicator_id).first()
+        recorder = db.query(User).filter(User.id == dp.recorded_by_id).first() if dp.recorded_by_id else None
+        
+        raw_val = dp.calculated_percentage
+        ach_pct = 100.0 if (ind.indicator_type == "boolean" and dp.boolean_value) else raw_val
+        if ind.indicator_type == "ratio" and ind.target_value > 0:
+            ach_pct = round(min(100.0, (raw_val / ind.target_value) * 100.0), 2)
+        
+        results.append(IndicatorDataPointResponse(
+            id=dp.id,
+            indicator_id=dp.indicator_id,
+            gp_id=dp.gp_id,
+            indicator_code=ind.code if ind else f"IND_{dp.indicator_id}",
+            indicator_number=ind.number if ind else 0,
+            name_en=ind.name_en if ind else "",
+            name_ta=ind.name_ta if ind else "",
+            name_hi=ind.name_hi if ind else "",
+            category=ind.category if ind else "",
+            indicator_type=ind.indicator_type if ind else "ratio",
+            unit=ind.unit if ind else "%",
+            target_value=ind.target_value if ind else 100.0,
+            weight=ind.current_weight if ind else 10.0,
+            numerator_value=dp.numerator_value,
+            denominator_value=dp.denominator_value,
+            boolean_value=dp.boolean_value,
+            raw_value=dp.calculated_percentage,
+            achievement_percentage=ach_pct,
+            weighted_score=dp.weighted_score,
+            status=dp.status,
+            period_year=dp.period_year,
+            period_month=dp.period_month,
+            remarks=dp.remarks,
+            recorded_by_name=recorder.full_name if recorder else "Panchayat Secretary",
+            recorded_at=dp.recorded_at
+        ))
+    return results
+
+@router.get("/score", response_model=CompositeScoreResponse)
+def get_composite_score(gp_id: int = 1, db: Session = Depends(get_db)):
+    """Computes overall PAI Theme 4 composite score and star rating."""
+    recalculate_gp_metrics(db, gp_id)
+    data_points = db.query(IndicatorDataPoint).filter(IndicatorDataPoint.gp_id == gp_id).all()
+    indicators = db.query(Indicator).all()
+    ind_dict = {i.id: i for i in indicators}
+
+    score_data = compute_composite_pai_score(data_points, ind_dict)
+    
+    enriched_metrics = []
+    for dp in data_points:
+        ind = ind_dict.get(dp.indicator_id)
+        recorder = db.query(User).filter(User.id == dp.recorded_by_id).first() if dp.recorded_by_id else None
+        
+        raw_val = dp.calculated_percentage
+        ach_pct = 100.0 if (ind and ind.indicator_type == "boolean" and dp.boolean_value) else raw_val
+        if ind and ind.indicator_type == "ratio" and ind.target_value > 0:
+            ach_pct = round(min(100.0, (raw_val / ind.target_value) * 100.0), 2)
+
+        enriched_metrics.append(IndicatorDataPointResponse(
+            id=dp.id,
+            indicator_id=dp.indicator_id,
+            gp_id=dp.gp_id,
+            indicator_code=ind.code if ind else "",
+            indicator_number=ind.number if ind else 0,
+            name_en=ind.name_en if ind else "",
+            name_ta=ind.name_ta if ind else "",
+            name_hi=ind.name_hi if ind else "",
+            category=ind.category if ind else "",
+            indicator_type=ind.indicator_type if ind else "ratio",
+            unit=ind.unit if ind else "%",
+            target_value=ind.target_value if ind else 100.0,
+            weight=ind.current_weight if ind else 10.0,
+            numerator_value=dp.numerator_value,
+            denominator_value=dp.denominator_value,
+            boolean_value=dp.boolean_value,
+            raw_value=dp.calculated_percentage,
+            achievement_percentage=ach_pct,
+            weighted_score=dp.weighted_score,
+            status=dp.status,
+            period_year=dp.period_year,
+            period_month=dp.period_month,
+            remarks=dp.remarks,
+            recorded_by_name=recorder.full_name if recorder else "Panchayat Secretary",
+            recorded_at=dp.recorded_at
+        ))
+
+    score_data["metrics"] = enriched_metrics
+    return CompositeScoreResponse(**score_data)
+
+@router.put("/metrics/{metric_id}", response_model=IndicatorDataPointResponse)
+def update_indicator_metric(
+    metric_id: int,
+    payload: IndicatorDataPointUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["field_worker", "panchayat_officer", "admin"]))
+):
+    """Update numerator/denominator or boolean status for an indicator (Field Workers & Officers)."""
+    dp = db.query(IndicatorDataPoint).filter(IndicatorDataPoint.id == metric_id).first()
+    if not dp:
+        raise HTTPException(status_code=404, detail="Indicator data point not found")
+
+    indicator = db.query(Indicator).filter(Indicator.id == dp.indicator_id).first()
+    if not indicator:
+        raise HTTPException(status_code=404, detail="Indicator not found")
+
+    old_state = {
+        "numerator": dp.numerator_value,
+        "denominator": dp.denominator_value,
+        "boolean_value": dp.boolean_value,
+        "percentage": dp.calculated_percentage,
+        "weighted_score": dp.weighted_score,
+        "status": dp.status
+    }
+
+    if payload.numerator_value is not None:
+        dp.numerator_value = payload.numerator_value
+    if payload.denominator_value is not None:
+        dp.denominator_value = payload.denominator_value
+    if payload.boolean_value is not None:
+        dp.boolean_value = payload.boolean_value
+    if payload.remarks is not None:
+        dp.remarks = payload.remarks
+
+    raw_val, ach_pct, status_val = calculate_metric_achievement(
+        indicator,
+        dp.numerator_value or 0.0,
+        dp.denominator_value or 0.0,
+        dp.boolean_value or False
+    )
+    dp.calculated_percentage = raw_val
+    dp.weighted_score = round((ach_pct / 100.0) * indicator.current_weight, 2)
+    old_status = dp.status
+    dp.status = status_val
+    dp.recorded_by_id = current_user.id
+    dp.recorded_at = datetime.now(timezone.utc)
+
+    # Status log
+    status_log = IndicatorStatusLog(
+        indicator_id=indicator.id,
+        gp_id=dp.gp_id,
+        changed_by_id=current_user.id,
+        old_status=old_status,
+        new_status=status_val,
+        old_score=old_state["weighted_score"],
+        new_score=dp.weighted_score,
+        reason=payload.remarks or f"Updated by {current_user.full_name} ({current_user.role})"
+    )
+    db.add(status_log)
+
+    # Audit log
+    log_audit_event(
+        db=db,
+        action="UPDATE_METRIC",
+        entity_type="IndicatorDataPoint",
+        entity_id=str(dp.id),
+        old_values=old_state,
+        new_values={
+            "numerator": dp.numerator_value,
+            "denominator": dp.denominator_value,
+            "boolean_value": dp.boolean_value,
+            "percentage": dp.calculated_percentage,
+            "weighted_score": dp.weighted_score,
+            "status": dp.status,
+            "remarks": dp.remarks
+        },
+        performed_by=current_user
+    )
+
+    db.commit()
+    db.refresh(dp)
+
+    return IndicatorDataPointResponse(
+        id=dp.id,
+        indicator_id=dp.indicator_id,
+        gp_id=dp.gp_id,
+        indicator_code=indicator.code,
+        indicator_number=indicator.number,
+        name_en=indicator.name_en,
+        name_ta=indicator.name_ta,
+        name_hi=indicator.name_hi,
+        category=indicator.category,
+        indicator_type=indicator.indicator_type,
+        unit=indicator.unit,
+        target_value=indicator.target_value,
+        weight=indicator.current_weight,
+        numerator_value=dp.numerator_value,
+        denominator_value=dp.denominator_value,
+        boolean_value=dp.boolean_value,
+        raw_value=dp.calculated_percentage,
+        achievement_percentage=ach_pct,
+        weighted_score=dp.weighted_score,
+        status=dp.status,
+        period_year=dp.period_year,
+        period_month=dp.period_month,
+        remarks=dp.remarks,
+        recorded_by_name=current_user.full_name,
+        recorded_at=dp.recorded_at
+    )
+
+@router.post("/data-entry", response_model=IndicatorDataPointResponse)
+def post_indicator_data_entry(
+    payload: IndicatorDataPointUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["field_worker", "panchayat_officer", "admin"]))
+):
+    """Direct field worker and officer indicator data entry by code."""
+    if not payload.indicator_code:
+        raise HTTPException(status_code=400, detail="indicator_code is required for data entry")
+    
+    indicator = db.query(Indicator).filter(Indicator.code == payload.indicator_code).first()
+    if not indicator:
+        raise HTTPException(status_code=404, detail=f"Indicator {payload.indicator_code} not found")
+
+    dp = db.query(IndicatorDataPoint).filter(
+        IndicatorDataPoint.indicator_id == indicator.id,
+        IndicatorDataPoint.gp_id == 1
+    ).first()
+
+    if not dp:
+        dp = IndicatorDataPoint(
+            indicator_id=indicator.id,
+            gp_id=1,
+            recorded_by_id=current_user.id
+        )
+        db.add(dp)
+        db.flush()
+
+    return update_indicator_metric(dp.id, payload, db, current_user)
+
+
+@router.put("/weights")
+def update_scoring_weights(
+    payload: IndicatorWeightsUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["panchayat_officer", "admin"]))
+):
+    """Configure scoring weights for indicators."""
+    weight_changes = {}
+    for item in payload.weights:
+        ind = db.query(Indicator).filter(Indicator.code == item.indicator_code).first()
+        if ind:
+            old_w = ind.current_weight
+            ind.current_weight = item.weight
+            weight_changes[item.indicator_code] = {"old": old_w, "new": item.weight}
+
+    db.commit()
+    recalculate_gp_metrics(db, gp_id=1)
+
+    log_audit_event(
+        db=db,
+        action="UPDATE_WEIGHTS",
+        entity_type="IndicatorWeights",
+        entity_id="ALL",
+        old_values=None,
+        new_values={"reason": payload.reason, "changes": weight_changes},
+        performed_by=current_user
+    )
+
+    return {
+        "message": "Scoring weights updated successfully",
+        "updated_weights": {w.indicator_code: w.weight for w in payload.weights}
+    }
+
+@router.get("/status-log/{indicator_code}", response_model=List[IndicatorStatusLogResponse])
+@router.get("/history/{indicator_code}", response_model=List[IndicatorStatusLogResponse])
+def get_indicator_status_log(indicator_code: str, db: Session = Depends(get_db)):
+    """Fetch status logs and historical audit trail for an indicator."""
+    ind = db.query(Indicator).filter(Indicator.code == indicator_code).first()
+    if not ind:
+        raise HTTPException(status_code=404, detail="Indicator not found")
+    logs = db.query(IndicatorStatusLog).filter(
+        IndicatorStatusLog.indicator_id == ind.id
+    ).order_by(IndicatorStatusLog.created_at.asc()).all()
+    return logs
+

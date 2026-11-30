@@ -1,0 +1,121 @@
+# ==============================================================================
+# JalSetu (जलसेतु) - Production Docker Compose Stack
+# Target Pilot: Karasangal Gram Panchayat (LGD: 224150), Tamil Nadu
+# ==============================================================================
+
+version: '3.8'
+
+services:
+  # ----------------------------------------------------
+  # 1. Production MySQL 8.0 Database Engine
+  # ----------------------------------------------------
+  db:
+    image: mysql:8.0.36
+    container_name: jalsetu_prod_mysql
+    restart: always
+    command: >
+      --default-authentication-plugin=mysql_native_password
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --innodb-buffer-pool-size=256M
+      --innodb-log-file-size=64M
+      --max-connections=150
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-RootSecurePass2026!}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-jalsetu_production}
+      MYSQL_USER: ${MYSQL_USER:-jalsetu_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-StrongPassword2026!}
+    volumes:
+      - prod_mysql_data:/var/lib/mysql
+    networks:
+      - jalsetu_internal
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "${MYSQL_USER:-jalsetu_user}", "-p${MYSQL_PASSWORD:-StrongPassword2026!}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1024M
+
+  # ----------------------------------------------------
+  # 2. Production FastAPI Application Server (4 Workers)
+  # ----------------------------------------------------
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: jalsetu_prod_backend
+    restart: always
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4", "--proxy-headers", "--forwarded-allow-ips", "*"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: "production"
+      DATABASE_URL: mysql+pymysql://${MYSQL_USER:-jalsetu_user}:${MYSQL_PASSWORD:-StrongPassword2026!}@db:3306/${MYSQL_DATABASE:-jalsetu_production}
+      USE_SQLITE: "false"
+      SECRET_KEY: ${SECRET_KEY}
+      RATE_LIMIT_PER_MINUTE: "60"
+      RATE_LIMIT_BURST: "15"
+      PILOT_GP_NAME: "Karasangal Gram Panchayat"
+      PILOT_LGD_CODE: "224150"
+    volumes:
+      - prod_backups:/app/backups
+      - prod_evidence:/app/static/evidence
+    networks:
+      - jalsetu_internal
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/indicators/score?gp_id=1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 1536M
+
+  # ----------------------------------------------------
+  # 3. Production Frontend Nginx & Gateway
+  # ----------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: jalsetu_prod_frontend
+    restart: always
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - certs_data:/etc/letsencrypt:ro
+    networks:
+      - jalsetu_internal
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+
+volumes:
+  prod_mysql_data:
+    driver: local
+  prod_backups:
+    driver: local
+  prod_evidence:
+    driver: local
+  certs_data:
+    driver: local
+
+networks:
+  jalsetu_internal:
+    driver: bridge

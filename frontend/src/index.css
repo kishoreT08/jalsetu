@@ -1,0 +1,53 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+@theme {
+  --color-jjm-50: #f0f9ff;
+  --color-jjm-100: #e0f2fe;
+  --color-jjm-200: #bae6fd;
+  --color-jjm-300: #7dd3fc;
+  --color-jjm-400: #38bdf8;
+  --color-jjm-500: #0ea5e9;
+  --color-jjm-600: #0284c7;
+  --color-jjm-700: #0369a1;
+  --color-jjm-800: #075985;
+  --color-jjm-900: #0c4a6e;
+
+  --color-water-light: #ccfbf1;
+  --color-water: #0d9488;
+  --color-water-dark: #0f766e;
+}
+
+/* Custom scrollbars & accessible focus */
+:focus-visible {
+  outline: 3px solid #0284c7;
+  outline-offset: 2px;
+}
+
+/* Tiranga subtle header border */
+.tiranga-strip {
+  background: linear-gradient(
+    90deg,
+    #f97316 0%,
+    #f97316 33.33%,
+    #ffffff 33.33%,
+    #ffffff 66.66%,
+    #16a34a 66.66%,
+    #16a34a 100%
+  );
+  height: 4px;
+}
+
+/* Low literacy big touch targets */
+.big-tap-button {
+  min-height: 52px;
+  touch-action: manipulation;
+}
+
+/* Leaflet container height */
+.leaflet-container {
+  width: 100%;
+  height: 100%;
+  border-radius: 1rem;
+  z-index: 10;
+}

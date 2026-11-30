@@ -1,0 +1,42 @@
+# Virtual Environments
+venv/
+env/
+ENV/
+.venv/
+
+# Python cache & artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node.js & Frontend build
+node_modules/
+frontend/node_modules/
+frontend/dist/
+dist/
+.npm/
+
+# Database files & local secrets
+*.db
+*.sqlite
+*.sqlite3
+.env
+!.env.example
+
+# Test results & reports
+test-results/
+playwright-report/
+
+# Backups & uploads
+backend/backups/
+backups/
+backend/static/evidence/*
+!backend/static/evidence/.gitkeep
+
+# Operating System files
+.DS_Store
+Thumbs.db
