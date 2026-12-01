@@ -33,7 +33,10 @@ class Settings(BaseSettings):
     def DATABASE_URL(self) -> str:
         if self.USE_SQLITE:
             return self.SQLITE_URL
-        return self.MYSQL_URL
+        url = self.MYSQL_URL
+        if url.startswith("postgres://"):
+            url = url.replace("postgres://", "postgresql://", 1)
+        return url
 
     # CORS origins
     BACKEND_CORS_ORIGINS: List[str] = [
