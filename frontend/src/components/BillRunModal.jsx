@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import { X, Play, AlertCircle, CheckCircle2, Calendar, FileText, Droplets } from 'lucide-react';
 
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
+import { API_BASE } from '../config';
 
 export default function BillRunModal({ onClose, onBillRunCompleted }) {
   const { t } = useTranslation();

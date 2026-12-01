@@ -14,12 +14,20 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 1 day
     
     # Database Configuration
-    # Supports MySQL with SQLite fallback for zero-dependency local runs & testing
+    # Supports MySQL/PostgreSQL via DATABASE_URL with SQLite fallback.
+    # On Vercel serverless environments, /var/task is read-only, so SQLite uses /tmp/jalsetu.db.
     MYSQL_URL: str = os.getenv("DATABASE_URL", "mysql+pymysql://root:password@localhost:3306/jalsetu")
-    SQLITE_URL: str = "sqlite:///./jalsetu.db"
-    
-    # If explicitly set or if MySQL connection is not configured, fallback to SQLite
-    USE_SQLITE: bool = os.getenv("USE_SQLITE", "true").lower() in ("true", "1", "t")
+    SQLITE_URL: str = (
+        "sqlite:////tmp/jalsetu.db"
+        if os.getenv("VERCEL")
+        else "sqlite:///./jalsetu.db"
+    )
+
+    # Default to SQLite unless DATABASE_URL is explicitly configured or USE_SQLITE=false
+    USE_SQLITE: bool = (
+        os.getenv("USE_SQLITE", "false" if os.getenv("DATABASE_URL") else "true").lower()
+        in ("true", "1", "t")
+    )
 
     @property
     def DATABASE_URL(self) -> str:

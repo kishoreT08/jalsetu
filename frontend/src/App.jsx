@@ -31,7 +31,7 @@ import {
   AlertCircle, History, Sliders, Volume2, ListFilter, Camera, IndianRupee, Users, ListTodo, Droplets
 } from 'lucide-react';
 
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
+import { API_BASE } from './config';
 
 export default function App() {
   const { t } = useTranslation();

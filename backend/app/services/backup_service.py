@@ -35,7 +35,11 @@ from app.models.models import (
 )
 from app.services.audit_service import log_audit_event
 
-BACKUP_ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "backups"))
+BACKUP_ROOT_DIR = (
+    "/tmp/jalsetu_backups"
+    if os.getenv("VERCEL")
+    else os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "backups"))
+)
 
 # Ordered tables for proper FK restore order (parents first on insert, reverse on wipe)
 ORDERED_MODELS = [

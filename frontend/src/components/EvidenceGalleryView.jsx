@@ -7,7 +7,7 @@ import {
   Upload, Filter, ExternalLink, FileText, Image as ImageIcon 
 } from 'lucide-react';
 
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
+import { API_BASE } from '../config';
 
 export default function EvidenceGalleryView({ onOpenUploadModal }) {
   const { t } = useTranslation();

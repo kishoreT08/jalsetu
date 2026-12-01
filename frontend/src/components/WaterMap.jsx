@@ -17,7 +17,7 @@ import ReportBlockageModal from './ReportBlockageModal';
 import ClearBlockageModal from './ClearBlockageModal';
 import DesiltingPrioritiesSection from './DesiltingPrioritiesSection';
 
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
+import { API_BASE } from '../config';
 
 // Karasangal Gram Panchayat Center Coordinates
 const KARASANGAL_CENTER = [12.9157, 80.0463];

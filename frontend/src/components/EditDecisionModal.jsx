@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import { CheckCircle2, Clock, AlertCircle, X, User, Calendar, FileText } from 'lucide-react';
 
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
+import { API_BASE } from '../config';
 
 const PIPELINE_STATUSES = [
   { id: 'not_discussed', labelKey: 'meetings.pipeline.not_discussed', defaultLabel: 'Not discussed', color: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300' },

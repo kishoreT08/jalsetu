@@ -7,7 +7,7 @@ import {
   ShieldAlert, Sparkles, AlertCircle, Camera, MapPin, ExternalLink
 } from 'lucide-react';
 
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
+import { API_BASE } from '../config';
 
 export default function IndicatorDetailModal({ metric, onClose, onMetricUpdated, onOpenEvidenceUpload }) {
   const { t } = useTranslation();

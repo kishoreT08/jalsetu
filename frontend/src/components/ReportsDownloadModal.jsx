@@ -5,7 +5,7 @@ import {
   BarChart3, IndianRupee, Users, CheckSquare, Loader2
 } from 'lucide-react';
 
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
+import { API_BASE } from '../config';
 
 export default function ReportsDownloadModal({ isOpen, onClose }) {
   const { t, i18n } = useTranslation();

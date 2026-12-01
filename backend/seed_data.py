@@ -10,9 +10,9 @@ Populates all 18 normalized tables of the JalSetu schema.
 import sys
 import io
 
-if sys.stdout.encoding != 'utf-8':
+if getattr(sys.stdout, "encoding", None) != 'utf-8' and hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding='utf-8')
-if sys.stderr.encoding != 'utf-8':
+if getattr(sys.stderr, "encoding", None) != 'utf-8' and hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding='utf-8')
 
 import json

@@ -6,7 +6,7 @@ import {
   AlertTriangle, Droplets, PieChart, RefreshCw, Award, Calendar, Layers
 } from 'lucide-react';
 
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
+import { API_BASE } from '../config';
 
 export default function WaterBudgetView() {
   const { t, i18n } = useTranslation();

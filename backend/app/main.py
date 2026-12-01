@@ -1,12 +1,30 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
-from app.core.database import Base, engine
+from app.core.database import Base, engine, SessionLocal
 from app.core.rate_limiter import RateLimitMiddleware
+from app.models.models import Indicator
 from app.api import auth, indicators, households, assets, water_tests, grievances, audit, reports, evidence, billing, meetings, tasks, water_assets, supply_checks
 
 # Create tables if not existing
 Base.metadata.create_all(bind=engine)
+
+
+def ensure_database_seeded():
+    """Populate Karasangal GP baseline seed data if the database is empty (e.g. fresh Vercel /tmp DB)."""
+    db = SessionLocal()
+    try:
+        if db.query(Indicator).count() == 0:
+            from seed_data import seed
+            seed()
+    except Exception:
+        # Ignore startup race conditions across concurrent workers
+        pass
+    finally:
+        db.close()
+
+
+ensure_database_seeded()
 
 app = FastAPI(
     title=settings.PROJECT_NAME,

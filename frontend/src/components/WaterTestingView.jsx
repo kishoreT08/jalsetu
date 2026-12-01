@@ -9,7 +9,7 @@ import {
   Bell, Check, RefreshCw, XCircle, Info, ShieldAlert, Volume2
 } from 'lucide-react';
 
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
+import { API_BASE } from '../config';
 
 export default function WaterTestingView({ onTestLogged }) {
   const { t } = useTranslation();

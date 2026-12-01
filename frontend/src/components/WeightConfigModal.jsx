@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import { X, Sliders, Save, RotateCcw, AlertCircle, CheckCircle2 } from 'lucide-react';
 
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
+import { API_BASE } from '../config';
 
 export default function WeightConfigModal({ metrics, onClose, onWeightsUpdated }) {
   const { t } = useTranslation();

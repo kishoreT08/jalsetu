@@ -7,7 +7,7 @@ import {
   Clock, ShieldCheck, User, Image, FileText 
 } from 'lucide-react';
 
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
+import { API_BASE } from '../config';
 
 export default function ReviewTaskModal({ isOpen, onClose, task, onTaskReviewed }) {
   const { t } = useTranslation();

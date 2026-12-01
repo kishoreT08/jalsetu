@@ -9,7 +9,7 @@ import {
   VolumeX, ShieldCheck, UserCheck, ArrowRight, Filter, Waves, FileText
 } from 'lucide-react';
 
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
+import { API_BASE } from '../config';
 
 export default function GrievanceView() {
   const { t, i18n } = useTranslation();

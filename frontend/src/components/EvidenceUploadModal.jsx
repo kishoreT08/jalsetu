@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import { X, Upload, MapPin, Camera, FileCheck, AlertTriangle, CheckCircle, Navigation } from 'lucide-react';
 
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
+import { API_BASE } from '../config';
 
 export default function EvidenceUploadModal({ metrics = [], initialMetric, initialIndicator, onClose, onEvidenceUploaded }) {
   const { t, i18n } = useTranslation();
