@@ -31,7 +31,9 @@ from app.models.models import (
     Meeting, MeetingDecision, Complaint, FtkTest, SupplyCheck, AuditLog,
     WaterTariffConfig, HouseholdWaterBill, HouseholdWaterPayment,
     BillingReminderLog, TaskNotification, FeederChannel, BlockageReport,
-    WaterQualityAlert, WaterTestingReminder, DailySupplyVerification
+    WaterQualityAlert, WaterTestingReminder, DailySupplyVerification,
+    WaterLevelLog, RainfallConfig, AssistantNote, AIPendingAction,
+    PublicBuilding, WaterBudgetApproval, AIFeedback
 )
 from app.services.audit_service import log_audit_event
 
@@ -70,6 +72,13 @@ ORDERED_MODELS = [
     WaterQualityAlert,
     WaterTestingReminder,
     DailySupplyVerification,
+    WaterLevelLog,
+    RainfallConfig,
+    AssistantNote,
+    AIPendingAction,
+    PublicBuilding,
+    WaterBudgetApproval,
+    AIFeedback,
     AuditLog,
 ]
 

@@ -71,7 +71,7 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
                 <span className="text-xl sm:text-2xl font-black tracking-tight bg-gradient-to-r from-jjm-700 via-water-dark to-jjm-600 dark:from-sky-400 dark:to-teal-300 bg-clip-text text-transparent">
                   {t('appName')}
                 </span>
-                <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-300 border border-amber-300">
+                <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-300 border border-amber-300">
                   PAI Theme 4
                 </span>
               </div>
@@ -82,12 +82,12 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
           </div>
 
           {/* Controls: Audio Read-Aloud, Language, Role, Dark Mode */}
-          <div className="flex items-center space-x-2 sm:space-x-3">
+          <div className="flex items-center space-x-1 sm:space-x-2.5">
             
             {/* Low Literacy Audio Read-Aloud Button */}
             <button
               onClick={handleReadAloudHeader}
-              className={`p-2 sm:px-3 sm:py-2 rounded-lg font-medium text-xs sm:text-sm flex items-center space-x-1.5 transition-all shadow-sm ${
+              className={`hidden sm:flex p-2 sm:px-3 sm:py-2 rounded-lg font-medium text-xs sm:text-sm items-center space-x-1.5 transition-all shadow-sm ${
                 isSpeaking 
                   ? 'bg-rose-600 text-white animate-pulse' 
                   : 'bg-jjm-50 hover:bg-jjm-100 text-jjm-700 dark:bg-slate-800 dark:text-sky-300 dark:hover:bg-slate-700'
@@ -151,7 +151,7 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
             {/* Official Reports Modal Trigger */}
             <button
               onClick={onOpenReportsModal}
-              className="p-2 sm:px-3 sm:py-2 rounded-lg font-semibold text-xs sm:text-sm flex items-center space-x-1.5 transition-all shadow-sm bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800"
+              className="hidden sm:flex p-2 sm:px-3 sm:py-2 rounded-lg font-semibold text-xs sm:text-sm items-center space-x-1.5 transition-all shadow-sm bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800"
               title={t('nav.officialReports') || "Official Reports (PDF/Excel)"}
             >
               <Download className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -163,7 +163,7 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
             {/* Privacy Policy Trigger */}
             <button
               onClick={onOpenPrivacyModal}
-              className="p-2 sm:px-2.5 sm:py-2 rounded-lg font-semibold text-xs flex items-center space-x-1 transition-all bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700"
+              className="hidden sm:flex p-2 sm:px-2.5 sm:py-2 rounded-lg font-semibold text-xs items-center space-x-1 transition-all bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700"
               title={t('nav.privacyNotice') || "Privacy Policy"}
             >
               <ShieldCheck className="w-4 h-4 text-jjm-600 dark:text-sky-400" />
@@ -174,6 +174,8 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
 
             {/* Dark Mode Toggle */}
             <button
+              data-testid="theme-toggle-btn"
+              aria-label="Toggle Light/Dark Theme"
               onClick={toggleTheme}
               className="p-2 rounded-lg text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 transition-colors"
               title="Toggle Light/Dark Theme"

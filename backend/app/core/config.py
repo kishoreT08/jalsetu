@@ -56,6 +56,15 @@ class Settings(BaseSettings):
     PILOT_LONGITUDE: float = 80.0463
     PILOT_PINCODE: str = "601301"
 
+    # Server-Side AI Assistant Configuration (NEVER use VITE_ / NEXT_PUBLIC_ / REACT_APP_ prefixes)
+    AI_PROVIDER: str = os.getenv("AI_PROVIDER", "anthropic")
+    AI_API_KEY: str = os.getenv("AI_API_KEY", "")
+    AI_MODEL: str = os.getenv("AI_MODEL", "claude-3-5-sonnet-latest")
+    AI_REQUEST_TIMEOUT_SECONDS: float = float(os.getenv("AI_REQUEST_TIMEOUT_SECONDS", "20.0"))
+    AI_MAX_TOKENS: int = int(os.getenv("AI_MAX_TOKENS", "1024"))
+    AI_MAX_INPUT_CHARS: int = int(os.getenv("AI_MAX_INPUT_CHARS", "2000"))
+    AI_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("AI_RATE_LIMIT_PER_MINUTE", "20"))
+
     class Config:
         env_file = ".env"
         case_sensitive = True

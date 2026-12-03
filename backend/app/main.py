@@ -4,7 +4,7 @@ from app.core.config import settings
 from app.core.database import Base, engine, SessionLocal
 from app.core.rate_limiter import RateLimitMiddleware
 from app.models.models import Indicator
-from app.api import auth, indicators, households, assets, water_tests, grievances, audit, reports, evidence, billing, meetings, tasks, water_assets, supply_checks
+from app.api import auth, indicators, households, assets, water_tests, grievances, audit, reports, evidence, billing, meetings, tasks, water_assets, supply_checks, ai, insights
 
 # Create tables if not existing
 Base.metadata.create_all(bind=engine)
@@ -61,6 +61,10 @@ app.include_router(billing.router, prefix=f"{settings.API_V1_STR}/billing", tags
 app.include_router(meetings.router, prefix=f"{settings.API_V1_STR}/meetings", tags=["Gram Sabha & Decision Tracker"])
 app.include_router(tasks.router, prefix=f"{settings.API_V1_STR}/tasks", tags=["Remedial Tasks & Proof Approvals"])
 app.include_router(supply_checks.router, prefix=f"{settings.API_V1_STR}/supply-checks", tags=["Resident Daily Supply & Coverage Gap"])
+app.include_router(ai.router, prefix="/api/ai", tags=["AI Assistant"])
+app.include_router(ai.router, prefix=f"{settings.API_V1_STR}/ai", tags=["AI Assistant (v1)"])
+app.include_router(insights.router, prefix="/api/insights", tags=["AI Insights & Planners"])
+app.include_router(insights.router, prefix=f"{settings.API_V1_STR}/insights", tags=["AI Insights & Planners (v1)"])
 
 @app.get("/")
 def root():

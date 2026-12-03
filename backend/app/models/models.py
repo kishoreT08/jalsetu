@@ -460,6 +460,7 @@ class AuditLog(Base):
 
     user = relationship("User", foreign_keys=[user_id])
 
+
 # ----------------------------------------------------
 # 19. Water Tariff Configuration
 # ----------------------------------------------------
@@ -718,6 +719,163 @@ class DailySupplyVerification(Base):
 
     household = relationship("Household")
     verified_by = relationship("User", foreign_keys=[verified_by_user_id])
+
+
+# ----------------------------------------------------
+# 29. Water Level Logs (OHTs, Borewells, Eris, Ponds)
+# ----------------------------------------------------
+class WaterLevelLog(Base):
+    __tablename__ = "water_level_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    asset_type = Column(String(30), nullable=False)  # water_source, water_body
+    asset_id = Column(Integer, nullable=False, index=True)
+    asset_code = Column(String(50), nullable=False, index=True)
+    asset_name = Column(String(150), nullable=False)
+    level_value = Column(Float, nullable=False)
+    unit = Column(String(20), default="meters")  # meters, feet, percent
+    recorded_date = Column(Date, nullable=False, index=True)
+    recorded_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    remarks = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+
+    recorder = relationship("User", foreign_keys=[recorded_by_id])
+
+
+# ----------------------------------------------------
+# 30. Rainfall & RWH Configuration
+# ----------------------------------------------------
+class RainfallConfig(Base):
+    __tablename__ = "rainfall_configs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    financial_year = Column(String(20), default="2024-2025")
+    normal_annual_rainfall_mm = Column(Float, default=1210.0)
+    northeast_monsoon_pct = Column(Float, default=58.0)
+    southwest_monsoon_pct = Column(Float, default=35.0)
+    summer_rainfall_pct = Column(Float, default=7.0)
+    runoff_coefficient = Column(Float, default=0.80)
+    rooftop_catchment_sqm = Column(Float, default=19200.0)
+    rwh_structures_target = Column(Integer, default=8)
+    rwh_structures_active = Column(Integer, default=7)
+    remarks = Column(Text, nullable=True)
+    updated_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+# ----------------------------------------------------
+# 31. Assistant / Governance Notes
+# ----------------------------------------------------
+class AssistantNote(Base):
+    __tablename__ = "assistant_notes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    indicator_code = Column(String(20), nullable=True, index=True)
+    asset_code = Column(String(50), nullable=True)
+    note_text = Column(Text, nullable=False)
+    source = Column(String(30), default="ai_assistant")
+    created_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, default=utcnow)
+
+    author = relationship("User", foreign_keys=[created_by_id])
+
+
+# ----------------------------------------------------
+# 32. AI Assistant Pending Actions (Propose -> Confirm -> Undo)
+# ----------------------------------------------------
+class AIPendingAction(Base):
+    __tablename__ = "ai_pending_actions"
+
+    id = Column(String(36), primary_key=True, index=True)  # UUID string
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    user_role = Column(String(40), nullable=False)
+    action_type = Column(String(60), nullable=False)
+    tool_name = Column(String(80), nullable=False)
+    payload = Column(JSON, nullable=False)
+    before_state = Column(JSON, nullable=True)
+    after_state = Column(JSON, nullable=True)
+    original_message = Column(Text, nullable=True)
+    status = Column(String(20), default="pending", index=True)  # pending, confirmed, cancelled, expired, undone
+    expires_at = Column(DateTime, nullable=False)
+    confirmed_at = Column(DateTime, nullable=True)
+    undo_expires_at = Column(DateTime, nullable=True)
+    undone_at = Column(DateTime, nullable=True)
+    applied_entity_type = Column(String(60), nullable=True)
+    applied_entity_id = Column(String(100), nullable=True)
+    audit_log_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
+# ----------------------------------------------------
+# 33. Public Buildings for Rainwater Harvesting (RWH Planner)
+# ----------------------------------------------------
+class PublicBuilding(Base):
+    __tablename__ = "public_buildings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    building_code = Column(String(40), unique=True, nullable=False, index=True)
+    name = Column(String(150), nullable=False)
+    building_type = Column(String(50), nullable=False)  # school, anganwadi, panchayat_office, health_subcenter, community_hall
+    ward_no = Column(Integer, nullable=False, default=1)
+    roof_area_sqm = Column(Float, nullable=True)  # Nullable so missing-data detector flags unmeasured roofs
+    roof_type = Column(String(40), default="rcc_concrete")
+    has_existing_rwh = Column(Boolean, default=False)
+    space_available_sqm = Column(Float, nullable=True)
+    soil_note = Column(String(150), nullable=True)
+    nearest_asset_code = Column(String(50), nullable=True)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+# ----------------------------------------------------
+# 34. Water Budget Approvals (Indicator 9 Governance Gate)
+# ----------------------------------------------------
+class WaterBudgetApproval(Base):
+    __tablename__ = "water_budget_approvals"
+
+    id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    financial_year = Column(String(20), nullable=False, default="2024-2025")
+    population = Column(Integer, nullable=False)
+    lpcd_norm = Column(Float, default=55.0)
+    dry_year_rainfall_reduction_pct = Column(Float, default=30.0)
+    crisis_supply_disruption_pct = Column(Float, default=40.0)
+    include_irrigation = Column(Boolean, default=True)
+    irrigation_ml = Column(Float, nullable=True)
+    livestock_ml = Column(Float, nullable=True)
+    institutional_ml = Column(Float, nullable=True)
+    is_approved_by_officer = Column(Boolean, default=False)
+    approved_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    approved_at = Column(DateTime, nullable=True)
+    evidence_id = Column(Integer, ForeignKey("evidence.id"), nullable=True)
+    remarks = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+
+
+# ----------------------------------------------------
+# 35. AI Assistant Thumbs Up/Down Feedback (Phase 9C)
+# ----------------------------------------------------
+class AIFeedback(Base):
+    __tablename__ = "ai_feedback"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    user_role = Column(String(40), nullable=False, default="resident")
+    language = Column(String(20), nullable=False, default="en")
+    rating = Column(String(10), nullable=False)  # up, down
+    message_excerpt = Column(Text, nullable=True)
+    reply_excerpt = Column(Text, nullable=True)
+    comment = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
 
 
 

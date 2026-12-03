@@ -5,10 +5,10 @@ import { speak } from '../utils/speech';
 import { 
   Droplet, CheckCircle2, AlertCircle, ArrowUpRight, Volume2, 
   Building, Wrench, ShieldCheck, Waves, DollarSign, Award, Users, 
-  FileSpreadsheet, Edit3, Camera
+  FileSpreadsheet, Edit3, Camera, Sparkles
 } from 'lucide-react';
 
-export default function IndicatorCard({ metric, onSelect, onEnterData, onUploadEvidence }) {
+export default function IndicatorCard({ metric, onSelect, onEnterData, onUploadEvidence, onAskAI }) {
   const { t, i18n } = useTranslation();
   const { canEnterData, canUploadEvidence } = useAuth();
 
@@ -209,37 +209,50 @@ export default function IndicatorCard({ metric, onSelect, onEnterData, onUploadE
           </div>
         </div>
 
-        {/* Direct Action buttons for Field Worker / Officer */}
-        {(canEnterData || canUploadEvidence) && (
-          <div className="flex items-center space-x-2 pt-2">
-            {canEnterData && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (onEnterData) onEnterData(metric);
-                }}
-                className="flex-1 inline-flex items-center justify-center space-x-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-200 font-bold text-xs border border-amber-200 dark:border-amber-700/60 transition-colors"
-              >
-                <Edit3 className="w-3 h-3" />
-                <span>Record Data</span>
-              </button>
-            )}
-            {canUploadEvidence && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (onUploadEvidence) onUploadEvidence(metric);
-                }}
-                className="flex-1 inline-flex items-center justify-center space-x-1 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 dark:hover:bg-sky-900/50 text-sky-800 dark:text-sky-200 font-bold text-xs border border-sky-200 dark:border-sky-700/60 transition-colors"
-              >
-                <Camera className="w-3 h-3" />
-                <span>Geotag Photo</span>
-              </button>
-            )}
-          </div>
-        )}
+        {/* Direct Action buttons for Field Worker / Officer + Ask AI for everyone */}
+        <div className="flex flex-wrap items-center gap-2 pt-2">
+          {canEnterData && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onEnterData) onEnterData(metric);
+              }}
+              className="flex-1 min-w-[96px] inline-flex items-center justify-center space-x-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-200 font-bold text-xs border border-amber-200 dark:border-amber-700/60 transition-colors"
+            >
+              <Edit3 className="w-3 h-3" />
+              <span>Record Data</span>
+            </button>
+          )}
+          {canUploadEvidence && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onUploadEvidence) onUploadEvidence(metric);
+              }}
+              className="flex-1 min-w-[96px] inline-flex items-center justify-center space-x-1 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 dark:hover:bg-sky-900/50 text-sky-800 dark:text-sky-200 font-bold text-xs border border-sky-200 dark:border-sky-700/60 transition-colors"
+            >
+              <Camera className="w-3 h-3" />
+              <span>Geotag Photo</span>
+            </button>
+          )}
+          {onAskAI && (
+            <button
+              type="button"
+              data-testid={`ask-ai-${metric.indicator_code}`}
+              aria-label={`Ask AI about ${metric.indicator_code}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onAskAI(metric);
+              }}
+              className="flex-1 min-w-[90px] inline-flex items-center justify-center space-x-1 px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/50 dark:hover:bg-teal-900/60 text-teal-800 dark:text-teal-200 font-bold text-xs border border-teal-200 dark:border-teal-700/60 transition-colors"
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>Ask AI</span>
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

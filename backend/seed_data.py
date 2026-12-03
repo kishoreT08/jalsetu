@@ -26,7 +26,8 @@ from app.models.models import (
     AuditLog, UserRole, WaterTariffConfig, HouseholdWaterBill,
     HouseholdWaterPayment, BillingReminderLog, TaskNotification,
     FeederChannel, BlockageReport,
-    WaterQualityAlert, WaterTestingReminder, DailySupplyVerification
+    WaterQualityAlert, WaterTestingReminder, DailySupplyVerification,
+    WaterLevelLog, RainfallConfig, PublicBuilding, WaterBudgetApproval
 )
 from app.services.scoring_service import calculate_metric_achievement
 
@@ -1387,6 +1388,119 @@ def seed():
         )
     ]
     db.add_all(sample_verifications)
+    db.commit()
+
+    print("[SEED] 28. Seeding Rainfall & RWH Config and Sample Water Level Logs...")
+    rainfall_cfg = RainfallConfig(
+        gp_id=gp.id,
+        financial_year="2024-2025",
+        normal_annual_rainfall_mm=1210.0,
+        northeast_monsoon_pct=58.0,
+        southwest_monsoon_pct=35.0,
+        summer_rainfall_pct=7.0,
+        runoff_coefficient=0.80,
+        rooftop_catchment_sqm=19200.0,
+        rwh_structures_target=8,
+        rwh_structures_active=7,
+        remarks="Kancheepuram District / Kundrathur Block baseline rainfall & RWH norm (Sample Seed Data)",
+        updated_by_id=user_officer.id,
+    )
+    db.add(rainfall_cfg)
+
+    water_level_logs = [
+        WaterLevelLog(
+            gp_id=gp.id, asset_type="water_body", asset_id=bodies[0].id,
+            asset_code=bodies[0].body_code, asset_name=bodies[0].name,
+            level_value=4.8, unit="meters", recorded_date=today - timedelta(days=7),
+            recorded_by_id=user_worker.id, remarks="Post-monsoon inflow observation"
+        ),
+        WaterLevelLog(
+            gp_id=gp.id, asset_type="water_body", asset_id=bodies[0].id,
+            asset_code=bodies[0].body_code, asset_name=bodies[0].name,
+            level_value=5.2, unit="meters", recorded_date=today,
+            recorded_by_id=user_worker.id, remarks="Current bund storage level"
+        ),
+        WaterLevelLog(
+            gp_id=gp.id, asset_type="water_source", asset_id=sources[0].id,
+            asset_code=sources[0].source_code, asset_name=sources[0].name,
+            level_value=82.0, unit="percent", recorded_date=today,
+            recorded_by_id=user_worker.id, remarks="Morning OHT fill level"
+        ),
+    ]
+    db.add_all(water_level_logs)
+    db.commit()
+
+    print("[SEED] 29. Seeding Public Buildings for RWH Planner & Water Budget Baseline...")
+    public_buildings = [
+        PublicBuilding(
+            gp_id=gp.id, building_code="BLD-KAR-01", name="Government High School Main Block",
+            building_type="school", ward_no=1, roof_area_sqm=480.0, roof_type="rcc_concrete",
+            has_existing_rwh=True, space_available_sqm=45.0, soil_note="Sandy clay loam, high percolation",
+            nearest_asset_code="SRC-OHT-01"
+        ),
+        PublicBuilding(
+            gp_id=gp.id, building_code="BLD-KAR-02", name="Karasangal Panchayat Union Primary School",
+            building_type="school", ward_no=2, roof_area_sqm=340.0, roof_type="rcc_concrete",
+            has_existing_rwh=True, space_available_sqm=35.0, soil_note="Alluvial sandy loam",
+            nearest_asset_code="SRC-BW-01"
+        ),
+        PublicBuilding(
+            gp_id=gp.id, building_code="BLD-KAR-03", name="Karasangal Gram Panchayat Office Building",
+            building_type="panchayat_office", ward_no=1, roof_area_sqm=210.0, roof_type="rcc_concrete",
+            has_existing_rwh=True, space_available_sqm=20.0, soil_note="Red gravelly loam",
+            nearest_asset_code="SRC-OHT-01"
+        ),
+        PublicBuilding(
+            gp_id=gp.id, building_code="BLD-KAR-04", name="Health Sub-Centre Karasangal",
+            building_type="health_subcenter", ward_no=3, roof_area_sqm=190.0, roof_type="rcc_concrete",
+            has_existing_rwh=True, space_available_sqm=18.0, soil_note="Moderate clay-loam",
+            nearest_asset_code="SRC-OHT-02"
+        ),
+        PublicBuilding(
+            gp_id=gp.id, building_code="BLD-KAR-05", name="Community Hall & e-Sevai Centre",
+            building_type="community_hall", ward_no=4, roof_area_sqm=380.0, roof_type="metal_sheet",
+            has_existing_rwh=True, space_available_sqm=40.0, soil_note="Permeable sandy loam",
+            nearest_asset_code="WB-KAR-ERI-01"
+        ),
+        PublicBuilding(
+            gp_id=gp.id, building_code="BLD-KAR-06", name="Anganwadi Centre 1 (East Street)",
+            building_type="anganwadi", ward_no=2, roof_area_sqm=110.0, roof_type="rcc_concrete",
+            has_existing_rwh=True, space_available_sqm=12.0, soil_note="Moderate loam",
+            nearest_asset_code="SRC-BW-01"
+        ),
+        PublicBuilding(
+            gp_id=gp.id, building_code="BLD-KAR-07", name="Village Library & Veterinary Clinic",
+            building_type="library", ward_no=5, roof_area_sqm=140.0, roof_type="tile_terracotta",
+            has_existing_rwh=True, space_available_sqm=15.0, soil_note="Sandy clay",
+            nearest_asset_code="SRC-BW-02"
+        ),
+        PublicBuilding(
+            gp_id=gp.id, building_code="BLD-KAR-08", name="Anganwadi Centre 2 (Mettu Theru)",
+            building_type="anganwadi", ward_no=6, roof_area_sqm=120.0, roof_type="rcc_concrete",
+            has_existing_rwh=False, space_available_sqm=16.0, soil_note="Clayey topsoil with deeper sand aquifer",
+            nearest_asset_code="SRC-BW-02"
+        ),
+    ]
+    db.add_all(public_buildings)
+
+    wb_approval = WaterBudgetApproval(
+        gp_id=gp.id,
+        financial_year="2024-2025",
+        population=gp.total_population,
+        lpcd_norm=55.0,
+        dry_year_rainfall_reduction_pct=30.0,
+        crisis_supply_disruption_pct=40.0,
+        include_irrigation=True,
+        irrigation_ml=151.76,
+        livestock_ml=21.08,
+        institutional_ml=6.5,
+        is_approved_by_officer=True,
+        approved_by_id=user_officer.id,
+        approved_at=datetime.now(timezone.utc) - timedelta(days=10),
+        evidence_id=evidence_items[0].id if evidence_items else None,
+        remarks="Ratified by Karasangal Gram Sabha on 15-Aug-2024 with Resolution evidence."
+    )
+    db.add(wb_approval)
     db.commit()
 
     db.close()

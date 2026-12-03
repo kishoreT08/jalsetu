@@ -24,8 +24,12 @@ class InMemoryRateLimiter:
             "/api/v1/grievances": (30, 60),            # 30 submissions per minute
             "/api/v1/supply-checks/verify": (60, 60),  # 60 daily checks per minute
             "/api/v1/reports": (40, 60),               # 40 report downloads per minute
+            "/api/ai": (20, 60),                       # 20 AI requests per minute per IP
+            "/api/v1/ai": (20, 60),                    # 20 AI requests per minute per IP
             "default": (200, 60)                       # 200 general requests per minute
         }
+        # Per-user AI rate limit tracker: (user_id) -> list of timestamps
+        self.user_ai_requests: Dict[str, List[float]] = defaultdict(list)
 
     def _get_client_ip(self, request: Request) -> str:
         forwarded = request.headers.get("X-Forwarded-For")
@@ -68,12 +72,24 @@ class InMemoryRateLimiter:
         self.requests[key].append(now)
         return False, 0, max_requests
 
+    def check_ai_user_rate_limit(self, user_key: str, max_requests: int = 20, window_seconds: int = 60) -> Tuple[bool, int]:
+        """Enforces per-user sliding window limit for AI endpoints."""
+        now = time.time()
+        cutoff = now - window_seconds
+        self.user_ai_requests[user_key] = [ts for ts in self.user_ai_requests[user_key] if ts > cutoff]
+        if len(self.user_ai_requests[user_key]) >= max_requests:
+            oldest_ts = self.user_ai_requests[user_key][0]
+            retry_after = int(window_seconds - (now - oldest_ts)) + 1
+            return True, retry_after
+        self.user_ai_requests[user_key].append(now)
+        return False, 0
+
 rate_limiter = InMemoryRateLimiter()
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         # Only rate limit API routes and mutations/sensitive gets
-        if request.url.path.startswith("/api/v1"):
+        if request.url.path.startswith("/api/v1") or request.url.path.startswith("/api/ai"):
             is_limited, retry_after, max_allowed = rate_limiter.is_rate_limited(request)
             if is_limited:
                 return JSONResponse(

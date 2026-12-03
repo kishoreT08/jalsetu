@@ -13,6 +13,7 @@ from app.schemas.schemas import (
 from app.services.scoring_service import (
     calculate_metric_achievement, recalculate_gp_metrics, compute_composite_pai_score
 )
+from app.services.domain_actions import apply_indicator_update, DomainValidationError
 from app.services.audit_service import log_audit_event
 from app.api.deps import get_current_user, require_roles
 
@@ -128,79 +129,26 @@ def update_indicator_metric(
     current_user: User = Depends(require_roles(["field_worker", "panchayat_officer", "admin"]))
 ):
     """Update numerator/denominator or boolean status for an indicator (Field Workers & Officers)."""
-    dp = db.query(IndicatorDataPoint).filter(IndicatorDataPoint.id == metric_id).first()
-    if not dp:
-        raise HTTPException(status_code=404, detail="Indicator data point not found")
+    try:
+        res = apply_indicator_update(
+            db=db,
+            current_user=current_user,
+            indicator_ref=payload.indicator_code,
+            numerator_value=payload.numerator_value,
+            denominator_value=payload.denominator_value,
+            boolean_value=payload.boolean_value,
+            remarks=payload.remarks,
+            metric_id=metric_id,
+            audit_source="ui",
+        )
+    except DomainValidationError as exc:
+        msg = str(exc)
+        status_code = 404 if "not found" in msg.lower() else 400
+        raise HTTPException(status_code=status_code, detail=msg)
 
-    indicator = db.query(Indicator).filter(Indicator.id == dp.indicator_id).first()
-    if not indicator:
-        raise HTTPException(status_code=404, detail="Indicator not found")
-
-    old_state = {
-        "numerator": dp.numerator_value,
-        "denominator": dp.denominator_value,
-        "boolean_value": dp.boolean_value,
-        "percentage": dp.calculated_percentage,
-        "weighted_score": dp.weighted_score,
-        "status": dp.status
-    }
-
-    if payload.numerator_value is not None:
-        dp.numerator_value = payload.numerator_value
-    if payload.denominator_value is not None:
-        dp.denominator_value = payload.denominator_value
-    if payload.boolean_value is not None:
-        dp.boolean_value = payload.boolean_value
-    if payload.remarks is not None:
-        dp.remarks = payload.remarks
-
-    raw_val, ach_pct, status_val = calculate_metric_achievement(
-        indicator,
-        dp.numerator_value or 0.0,
-        dp.denominator_value or 0.0,
-        dp.boolean_value or False
-    )
-    dp.calculated_percentage = raw_val
-    dp.weighted_score = round((ach_pct / 100.0) * indicator.current_weight, 2)
-    old_status = dp.status
-    dp.status = status_val
-    dp.recorded_by_id = current_user.id
-    dp.recorded_at = datetime.now(timezone.utc)
-
-    # Status log
-    status_log = IndicatorStatusLog(
-        indicator_id=indicator.id,
-        gp_id=dp.gp_id,
-        changed_by_id=current_user.id,
-        old_status=old_status,
-        new_status=status_val,
-        old_score=old_state["weighted_score"],
-        new_score=dp.weighted_score,
-        reason=payload.remarks or f"Updated by {current_user.full_name} ({current_user.role})"
-    )
-    db.add(status_log)
-
-    # Audit log
-    log_audit_event(
-        db=db,
-        action="UPDATE_METRIC",
-        entity_type="IndicatorDataPoint",
-        entity_id=str(dp.id),
-        old_values=old_state,
-        new_values={
-            "numerator": dp.numerator_value,
-            "denominator": dp.denominator_value,
-            "boolean_value": dp.boolean_value,
-            "percentage": dp.calculated_percentage,
-            "weighted_score": dp.weighted_score,
-            "status": dp.status,
-            "remarks": dp.remarks
-        },
-        performed_by=current_user
-    )
-
-    db.commit()
-    db.refresh(dp)
+    dp = res["dp"]
+    indicator = res["indicator"]
+    ach_pct = res["achievement_percentage"]
 
     return IndicatorDataPointResponse(
         id=dp.id,

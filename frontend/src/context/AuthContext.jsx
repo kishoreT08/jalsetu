@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 
 const AuthContext = createContext();
@@ -10,6 +10,7 @@ export const AuthProvider = ({ children }) => {
   const [token, setToken] = useState(() => localStorage.getItem('jalsetu_token') || null);
   const [demoUsers, setDemoUsers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const manualAuthRef = useRef(false);
 
   // Configure default axios authorization header
   useEffect(() => {
@@ -44,15 +45,17 @@ export const AuthProvider = ({ children }) => {
           const res = await axios.get(`${API_BASE}/auth/me`, {
             headers: { Authorization: `Bearer ${token}` }
           });
-          setUser(res.data);
+          if (!manualAuthRef.current) setUser(res.data);
         } else {
           // Default to resident demo login for immediate seamless browsing
           const res = await axios.post(`${API_BASE}/auth/login`, {
             username: 'resident_karasangal',
             password: 'password123'
           });
-          setToken(res.data.access_token);
-          setUser(res.data.user);
+          if (!manualAuthRef.current) {
+            setToken(res.data.access_token);
+            setUser(res.data.user);
+          }
         }
       } catch (err) {
         console.warn('Auto auth initialization error, running in public mode', err);
@@ -64,6 +67,7 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const login = async (username, password) => {
+    manualAuthRef.current = true;
     try {
       const res = await axios.post(`${API_BASE}/auth/login`, { username, password });
       axios.defaults.headers.common['Authorization'] = `Bearer ${res.data.access_token}`;
@@ -77,6 +81,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const loginAsRole = async (roleName) => {
+    manualAuthRef.current = true;
     const targetUser = demoUsers.find(u => u.role === roleName);
     if (!targetUser) return;
     try {

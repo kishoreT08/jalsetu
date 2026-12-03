@@ -26,9 +26,11 @@ import CreateTaskModal from './components/CreateTaskModal';
 import CoverageGapView from './components/CoverageGapView';
 import ReportsDownloadModal from './components/ReportsDownloadModal';
 import PrivacyNoticeModal from './components/PrivacyNoticeModal';
+import AIInsightsView from './components/AIInsightsView';
+import AssistantPanel from './components/AssistantPanel';
 import { 
   BarChart3, MapPin, Home, Wrench, FileSpreadsheet, 
-  AlertCircle, History, Sliders, Volume2, ListFilter, Camera, IndianRupee, Users, ListTodo, Droplets
+  AlertCircle, History, Sliders, Volume2, ListFilter, Camera, IndianRupee, Users, ListTodo, Droplets, Sparkles
 } from 'lucide-react';
 
 import { API_BASE } from './config';
@@ -55,6 +57,16 @@ export default function App() {
   const [evidenceMetric, setEvidenceMetric] = useState(null);
   const [createTaskModalOpen, setCreateTaskModalOpen] = useState(false);
   const [createTaskIndicator, setCreateTaskIndicator] = useState(null);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantPrompt, setAssistantPrompt] = useState('');
+  const [dataVersion, setDataVersion] = useState(0);
+
+  const handleAskAI = (metric) => {
+    const code = metric?.indicator_code || '';
+    const name = metric?.indicator_name_en || '';
+    setAssistantPrompt(`Explain indicator ${code} (${name}) and how to improve it.`);
+    setAssistantOpen(true);
+  };
 
   const fetchScoreAndMetrics = async () => {
     try {
@@ -86,6 +98,7 @@ export default function App() {
   const navTabs = [
     { id: 'scorecard', label: t('nav.scorecard'), icon: BarChart3 },
     { id: 'gaps', label: 'A/B/C Priority Gaps', icon: ListFilter },
+    { id: 'insights', label: 'AI Insights & RWH', icon: Sparkles },
     { id: 'tasks', label: t('nav.tasks') || 'Remedial Tasks', icon: ListTodo },
     { id: 'evidence', label: 'Geotagged Evidence', icon: Camera },
     { id: 'map', label: t('nav.map'), icon: MapPin },
@@ -100,7 +113,7 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-sans transition-colors pb-20 sm:pb-8">
+    <div className="min-h-screen overflow-x-hidden bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-sans transition-colors pb-20 sm:pb-8">
       {/* WCAG Skip Link */}
       <a 
         href="#main-content" 
@@ -187,6 +200,7 @@ export default function App() {
                     onSelect={(m) => setSelectedMetric(m)}
                     onEnterData={(m) => openDataEntry(m)}
                     onUploadEvidence={(m) => openEvidenceUpload(m)}
+                    onAskAI={(m) => handleAskAI(m)}
                   />
                 ))}
               </div>
@@ -219,9 +233,14 @@ export default function App() {
 
         {activeTab === 'tasks' && (
           <TasksRemedialView 
+            key={`tasks_${dataVersion}`}
             metrics={metrics}
             initialIndicator={createTaskIndicator}
           />
+        )}
+
+        {activeTab === 'insights' && (
+          <AIInsightsView key={`insights_${dataVersion}`} onTasksChanged={fetchScoreAndMetrics} />
         )}
 
         {activeTab === 'evidence' && (
@@ -231,15 +250,15 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'map' && <WaterMap />}
-        {activeTab === 'households' && <HouseholdsView />}
-        {activeTab === 'supply' && <CoverageGapView />}
+        {activeTab === 'map' && <WaterMap key={`map_${dataVersion}`} />}
+        {activeTab === 'households' && <HouseholdsView key={`hh_${dataVersion}`} />}
+        {activeTab === 'supply' && <CoverageGapView key={`cov_${dataVersion}`} />}
         {activeTab === 'billing' && <BillingDashboardView />}
         {activeTab === 'meetings' && <PublicDecisionTrackerView />}
         {activeTab === 'testing' && <WaterTestingView onTestLogged={fetchScoreAndMetrics} />}
         {activeTab === 'budget' && <WaterBudgetView />}
         {activeTab === 'grievance' && <GrievanceView />}
-        {activeTab === 'audit' && isOfficerOrAdmin && <AuditLogView />}
+        {activeTab === 'audit' && isOfficerOrAdmin && <AuditLogView key={`audit_${dataVersion}`} />}
 
       </main>
 
@@ -256,6 +275,7 @@ export default function App() {
             setSelectedMetric(null);
             openEvidenceUpload(m);
           }}
+          onAskAI={(m) => handleAskAI(m)}
         />
       )}
 
@@ -450,6 +470,20 @@ export default function App() {
           </p>
         </div>
       </footer>
+
+      {/* Floating Phase 9C AI Assistant Button & Panel */}
+      <AssistantPanel
+        isOpen={assistantOpen}
+        onOpen={() => setAssistantOpen(true)}
+        onClose={() => setAssistantOpen(false)}
+        preloadedPrompt={assistantPrompt}
+        onClearPreloadedPrompt={() => setAssistantPrompt('')}
+        onNavigateTab={(tab) => setActiveTab(tab)}
+        onDataChanged={() => {
+          setDataVersion((v) => v + 1);
+          fetchScoreAndMetrics();
+        }}
+      />
 
     </div>
   );
