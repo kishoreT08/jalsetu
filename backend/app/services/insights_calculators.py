@@ -611,7 +611,7 @@ def build_water_budget_report(
     crisis_deficits = calc["scenarios"]["crisis"]["deficit_months"]
 
     draft_vdp_plan = {
-        "title": f"Village Development Plan — Water Security Chapter ({gp.name if gp else 'Karasangal GP'}, FY {financial_year})",
+        "title": f"Village Development Plan — Water Security Chapter ({gp.name if gp else f'GP #{gp_id}'}, FY {financial_year})",
         "label": "AI suggestion, verify",
         "sections": [
             {
@@ -639,7 +639,7 @@ def build_water_budget_report(
     }
 
     return scrub_pii({
-        "panchayat_name": gp.name if gp else "Karasangal Gram Panchayat",
+        "panchayat_name": gp.name if gp else f"Gram Panchayat #{gp_id}",
         "financial_year": financial_year,
         "label": "AI suggestion, verify",
         **calc,

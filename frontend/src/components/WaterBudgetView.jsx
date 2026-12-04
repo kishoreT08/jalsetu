@@ -67,7 +67,7 @@ export default function WaterBudgetView() {
       <div className="text-center py-16 text-slate-400 flex flex-col items-center justify-center space-y-3">
         <RefreshCw className="w-8 h-8 animate-spin text-jjm-500" />
         <p className="font-semibold text-sm">
-          {isTamil ? 'கரசங்கால் கிராம ஊராட்சி நீர் பட்ஜெட் ஏற்றப்படுகிறது...' : isHindi ? 'ग्राम जल बजट लोड हो रहा है...' : 'Loading Karasangal GP Water Budget...'}
+          {isTamil ? `${budgetData?.panchayat_name || 'கிராம ஊராட்சி'} நீர் பட்ஜெட் ஏற்றப்படுகிறது...` : isHindi ? 'ग्राम जल बजट लोड हो रहा है...' : 'Loading GP Water Budget...'}
         </p>
       </div>
     );
@@ -116,9 +116,9 @@ export default function WaterBudgetView() {
           </div>
 
           <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-2">
-            {isTamil ? `கரசங்கால் ஊராட்சி நீர் பட்ஜெட் (${budgetData.financial_year})`
-              : isHindi ? `करसंगाल ग्राम पंचायत जल बजट (${budgetData.financial_year})`
-              : `Karasangal GP Community Water Budget (${budgetData.financial_year})`}
+            {isTamil ? `${budgetData.panchayat_name} நீர் பட்ஜெட் (${budgetData.financial_year})`
+              : isHindi ? `${budgetData.panchayat_name} जल बजट (${budgetData.financial_year})`
+              : `${budgetData.panchayat_name || 'Community'} Water Budget (${budgetData.financial_year})`}
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
             Month-by-month balance, deficit months, storage buffer days, and Normal / Dry Year / Crisis stress scenarios.

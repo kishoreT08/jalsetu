@@ -18,6 +18,10 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.sanitization import sanitize_text
 from app.api.deps import get_current_user, require_roles
+from app.core.tenant import (
+    TenantContext, get_tenant_context, require_authenticated_tenant,
+    scoped_query, get_scoped_or_404
+)
 from app.models.models import (
     User, UserRole, RainfallConfig, PublicBuilding, WaterBudgetApproval, Evidence
 )
@@ -96,9 +100,12 @@ def _polish_summary_with_ai_if_configured(base_advice: Dict[str, Any]) -> Dict[s
 
 
 @router.get("/missing-data")
-def get_missing_data(gp_id: int = 1, db: Session = Depends(get_db)):
+def get_missing_data(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
     """Lists missing roof areas, water levels, rainfall, or population inputs instead of guessing."""
-    return detect_missing_data(db, gp_id=gp_id)
+    return detect_missing_data(db, gp_id=tenant.gp_id)
 
 
 @router.get("/indicator-advisor/{indicator_ref}")
@@ -106,13 +113,13 @@ def get_indicator_advisor(
     indicator_ref: str,
     priority_a_max: float = Query(60.0, gt=0, le=100),
     priority_b_max: float = Query(85.0, gt=0, le=100),
-    gp_id: int = 1,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """Returns playbook-grounded indicator advice with deterministic gap tiers and data_used."""
     try:
         advice = build_indicator_advice(
-            db, indicator_ref, gp_id=gp_id,
+            db, indicator_ref, gp_id=tenant.gp_id,
             priority_a_max=priority_a_max, priority_b_max=priority_b_max
         )
     except ValueError as exc:
@@ -125,15 +132,14 @@ def propose_tasks_from_indicator_plan(
     indicator_ref: str,
     request: Request,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
     current_user: User = Depends(require_roles([UserRole.PANCHAYAT_OFFICER.value, UserRole.ADMIN.value])),
 ):
     """
-    'Create tasks from this plan' button backend:
-    Converts playbook recommended actions into Phase 9A propose_create_task cards
-    requiring human confirmation before creating tasks in the DB.
+    'Create tasks from this plan' button backend scoped strictly to active GP.
     """
     try:
-        advice = build_indicator_advice(db, indicator_ref, gp_id=1)
+        advice = build_indicator_advice(db, indicator_ref, gp_id=tenant.gp_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
@@ -151,6 +157,7 @@ def propose_tasks_from_indicator_plan(
                 "due_date": due_dt,
             },
             current_user=current_user,
+            gp_id=tenant.gp_id,
             original_message=f"Create tasks from indicator advisor plan for {advice['indicator_code']}",
             ip_address=request.client.host if request.client else None,
             proposed_actions_collector=proposals,
@@ -169,23 +176,24 @@ def propose_tasks_from_indicator_plan(
 @router.get("/rwh-planner")
 def get_rwh_planner(
     annual_rainfall_mm: Optional[float] = Query(None, gt=0),
-    gp_id: int = 1,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
-    """Rainwater harvesting planner: harvestable litres, approximate costs, rankings, IND_03 impact & level trends."""
-    return build_rwh_plan(db, gp_id=gp_id, annual_rainfall_override_mm=annual_rainfall_mm)
+    """Rainwater harvesting planner scoped strictly to active GP."""
+    return build_rwh_plan(db, gp_id=tenant.gp_id, annual_rainfall_override_mm=annual_rainfall_mm)
 
 
 @router.put("/rwh-planner/rainfall")
 def update_rainfall_config(
     payload: RainfallUpdateRequest,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
     current_user: User = Depends(require_roles([UserRole.FIELD_WORKER.value, UserRole.PANCHAYAT_OFFICER.value, UserRole.ADMIN.value])),
 ):
-    """Updates annual rainfall baseline (mm) used by RWH and Water Budget planners."""
-    cfg = db.query(RainfallConfig).filter(RainfallConfig.gp_id == 1).first()
+    """Updates annual rainfall baseline (mm) for the active GP."""
+    cfg = scoped_query(db, RainfallConfig, tenant.gp_id).first()
     if not cfg:
-        cfg = RainfallConfig(gp_id=1)
+        cfg = RainfallConfig(gp_id=tenant.gp_id)
         db.add(cfg)
     cfg.normal_annual_rainfall_mm = payload.normal_annual_rainfall_mm
     if payload.runoff_coefficient is not None:
@@ -203,12 +211,13 @@ def update_public_building_rwh_inputs(
     building_code: str,
     payload: BuildingUpdateRequest,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
     current_user: User = Depends(require_roles([UserRole.FIELD_WORKER.value, UserRole.PANCHAYAT_OFFICER.value, UserRole.ADMIN.value])),
 ):
-    """Updates public building roof area, roof type, space available, and existing RWH status."""
-    b = db.query(PublicBuilding).filter(PublicBuilding.building_code == building_code).first()
+    """Updates public building roof inputs strictly within active GP."""
+    b = scoped_query(db, PublicBuilding, tenant.gp_id).filter(PublicBuilding.building_code == building_code).first()
     if not b:
-        raise HTTPException(status_code=404, detail=f"Public building '{building_code}' not found.")
+        raise HTTPException(status_code=404, detail=f"Public building '{building_code}' not found in active GP.")
     if payload.roof_area_sqm is not None:
         b.roof_area_sqm = payload.roof_area_sqm
     if payload.roof_type is not None:
@@ -227,23 +236,23 @@ def update_public_building_rwh_inputs(
 @router.get("/water-budget-generator")
 def get_water_budget_generator(
     financial_year: str = "2024-2025",
-    gp_id: int = 1,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
-    """Returns 12-month 3-scenario (Normal, Dry Year, Crisis) water budget and VDP security draft."""
-    return build_water_budget_report(db, gp_id=gp_id, financial_year=financial_year)
+    """Returns 12-month 3-scenario water budget strictly for active GP."""
+    return build_water_budget_report(db, gp_id=tenant.gp_id, financial_year=financial_year)
 
 
 @router.post("/water-budget-generator")
 def simulate_water_budget_generator(
     payload: WaterBudgetParamsRequest,
-    gp_id: int = 1,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """Runs custom parameter simulation across Normal, Dry Year, and Crisis scenarios."""
     return build_water_budget_report(
         db,
-        gp_id=gp_id,
+        gp_id=tenant.gp_id,
         financial_year=payload.financial_year,
         override_params=payload.model_dump(exclude_none=True),
     )
@@ -253,31 +262,29 @@ def simulate_water_budget_generator(
 def approve_water_budget_and_update_ind09(
     payload: WaterBudgetApproveRequest,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
     current_user: User = Depends(require_roles([UserRole.PANCHAYAT_OFFICER.value, UserRole.ADMIN.value])),
 ):
     """
-    Enforces Phase 9B governance gate:
-    Indicator 9 turns Green ONLY after an Officer formally approves the Water Budget AND links uploaded Evidence.
+    Enforces Phase 9B governance gate within active GP.
     """
     if not payload.evidence_id:
         raise HTTPException(
             status_code=400,
             detail="Evidence upload is required before approving the Water Budget and marking Indicator 9 achieved."
         )
-    ev = db.query(Evidence).filter(Evidence.id == payload.evidence_id).first()
-    if not ev:
-        raise HTTPException(status_code=404, detail=f"Evidence record {payload.evidence_id} not found.")
+    ev = get_scoped_or_404(db, Evidence, payload.evidence_id, tenant.gp_id, label="Evidence")
 
     approval = (
-        db.query(WaterBudgetApproval)
-        .filter(WaterBudgetApproval.gp_id == 1, WaterBudgetApproval.financial_year == payload.financial_year)
+        scoped_query(db, WaterBudgetApproval, tenant.gp_id)
+        .filter(WaterBudgetApproval.financial_year == payload.financial_year)
         .first()
     )
     if not approval:
         approval = WaterBudgetApproval(
-            gp_id=1,
+            gp_id=tenant.gp_id,
             financial_year=payload.financial_year,
-            population=4200,
+            population=tenant.gp.total_population or 4200,
         )
         db.add(approval)
 
@@ -295,11 +302,13 @@ def approve_water_budget_and_update_ind09(
         indicator_ref="IND_09",
         boolean_value=True,
         remarks=f"Water Budget approved with Evidence #{ev.id}",
+        gp_id=tenant.gp_id,
         audit_source="water_budget_approval",
     )
 
     log_audit_event(
         db=db,
+        gp_id=tenant.gp_id,
         action="APPROVE_WATER_BUDGET",
         entity_type="WaterBudgetApproval",
         entity_id=str(approval.id),
@@ -316,31 +325,42 @@ def approve_water_budget_and_update_ind09(
 
 
 @router.get("/water-budget-generator/excel")
-def download_water_budget_excel(financial_year: str = "2024-2025", db: Session = Depends(get_db)):
-    report = build_water_budget_report(db, gp_id=1, financial_year=financial_year)
+def download_water_budget_excel(
+    financial_year: str = "2024-2025",
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    report = build_water_budget_report(db, gp_id=tenant.gp_id, financial_year=financial_year)
     xlsx_bytes = generate_water_budget_excel(report)
     return Response(
         content=xlsx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="Water_Budget_Scenarios_{financial_year}.xlsx"'},
+        headers={"Content-Disposition": f'attachment; filename="Water_Budget_Scenarios_{tenant.gp_code}_{financial_year}.xlsx"'},
     )
 
 
 @router.get("/water-budget-generator/pdf")
-def download_water_budget_pdf(financial_year: str = "2024-2025", db: Session = Depends(get_db)):
-    report = build_water_budget_report(db, gp_id=1, financial_year=financial_year)
+def download_water_budget_pdf(
+    financial_year: str = "2024-2025",
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    report = build_water_budget_report(db, gp_id=tenant.gp_id, financial_year=financial_year)
     pdf_bytes = generate_water_budget_pdf(report)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="Water_Budget_Scenarios_{financial_year}.pdf"'},
+        headers={"Content-Disposition": f'attachment; filename="Water_Budget_Scenarios_{tenant.gp_code}_{financial_year}.pdf"'},
     )
 
 
 @router.get("/implementation-plan")
-def get_implementation_plan(gp_id: int = 1, db: Session = Depends(get_db)):
-    """Combines top gaps into a 90-day implementation plan with weekly milestones, owners, and dependencies."""
-    return build_90_day_implementation_plan(db, gp_id=gp_id)
+def get_implementation_plan(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Combines top gaps into a 90-day implementation plan strictly for active GP."""
+    return build_90_day_implementation_plan(db, gp_id=tenant.gp_id)
 
 
 @router.post("/implementation-plan/propose-tasks")
@@ -348,10 +368,11 @@ def propose_tasks_from_90_day_plan(
     request: Request,
     max_tasks: int = Query(5, ge=1, le=12),
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
     current_user: User = Depends(require_roles([UserRole.PANCHAYAT_OFFICER.value, UserRole.ADMIN.value])),
 ):
     """Converts top milestones from the 90-day plan into confirmable propose_create_task actions."""
-    plan = build_90_day_implementation_plan(db, gp_id=1)
+    plan = build_90_day_implementation_plan(db, gp_id=tenant.gp_id)
     proposals: List[Dict[str, Any]] = []
     for ms in plan["milestones"][:max_tasks]:
         execute_ai_tool(
@@ -364,6 +385,7 @@ def propose_tasks_from_90_day_plan(
                 "due_date": ms["due_date"],
             },
             current_user=current_user,
+            gp_id=tenant.gp_id,
             original_message="Create tasks from 90-day implementation plan",
             ip_address=request.client.host if request.client else None,
             proposed_actions_collector=proposals,
@@ -376,11 +398,14 @@ def propose_tasks_from_90_day_plan(
 
 
 @router.get("/implementation-plan/pdf")
-def download_implementation_plan_pdf(db: Session = Depends(get_db)):
-    plan = build_90_day_implementation_plan(db, gp_id=1)
+def download_implementation_plan_pdf(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    plan = build_90_day_implementation_plan(db, gp_id=tenant.gp_id)
     pdf_bytes = generate_implementation_plan_pdf(plan)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": 'attachment; filename="JalSetu_90_Day_Implementation_Plan.pdf"'},
+        headers={"Content-Disposition": f'attachment; filename="JalSetu_90_Day_Plan_{tenant.gp_code}.pdf"'},
     )

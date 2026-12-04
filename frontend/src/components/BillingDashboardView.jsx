@@ -19,7 +19,7 @@ import { API_BASE } from '../config';
 
 export default function BillingDashboardView() {
   const { t } = useTranslation();
-  const { user, token, isOfficerOrAdmin, canEnterData } = useAuth();
+  const { user, token, isOfficerOrAdmin, canEnterData, activeGp } = useAuth();
 
   const [summary, setSummary] = useState(null);
   const [defaulters, setDefaulters] = useState([]);
@@ -47,7 +47,7 @@ export default function BillingDashboardView() {
       setError('');
       const config = token ? { headers: { Authorization: `Bearer ${token}` } } : {};
       
-      const summaryRes = await axios.get(`${API_BASE}/billing/dashboard?gp_id=1`, config);
+      const summaryRes = await axios.get(`${API_BASE}/billing/dashboard`, config);
       setSummary(summaryRes.data);
 
       let defaulterUrl = `${API_BASE}/billing/defaulters?`;
@@ -482,7 +482,7 @@ export default function BillingDashboardView() {
               <span>{t('billing.defaultersList')}</span>
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Households with outstanding unpaid bills in Karasangal Gram Panchayat
+              Households with outstanding unpaid bills in {activeGp?.name || 'Gram Panchayat'}
             </p>
           </div>
 

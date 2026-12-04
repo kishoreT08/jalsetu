@@ -20,6 +20,7 @@ from datetime import datetime, timezone, timedelta, date, time
 from app.core.database import SessionLocal, Base, engine
 from app.core.security import get_password_hash
 from app.models.models import (
+    State, District, Block, UserGPAccess, StoredFile,
     GramPanchayat, User, WaterSource, WaterBody, Household,
     Indicator, IndicatorDataPoint, IndicatorStatusLog, Task, Evidence,
     Bill, Payment, Meeting, MeetingDecision, Complaint, FtkTest, SupplyCheck,
@@ -32,15 +33,33 @@ from app.models.models import (
 from app.services.scoring_service import calculate_metric_achievement
 
 def seed():
-    print("[SEED] Resetting database tables for fresh 18-table normalized schema...")
+    print("[SEED] Resetting database tables for multi-GP normalized schema...")
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
 
+    print("[SEED] 0. Seeding Administrative Hierarchy (State -> District -> Block)...")
+    state_tn = State(lgd_code="33", name="Tamil Nadu", status="approved")
+    db.add(state_tn)
+    db.flush()
+
+    dist_kanchi = District(lgd_code="572", state_id=state_tn.id, name="Kancheepuram", status="approved")
+    dist_chengal = District(lgd_code="730", state_id=state_tn.id, name="Chengalpattu", status="approved")
+    db.add_all([dist_kanchi, dist_chengal])
+    db.flush()
+
+    blk_kundrathur = Block(lgd_code="6189", district_id=dist_kanchi.id, name="Kundrathur", status="approved")
+    blk_sriperumbudur = Block(lgd_code="6190", district_id=dist_kanchi.id, name="Sriperumbudur", status="approved")
+    blk_kattankolathur = Block(lgd_code="6195", district_id=dist_chengal.id, name="Kattankolathur", status="approved")
+    db.add_all([blk_kundrathur, blk_sriperumbudur, blk_kattankolathur])
+    db.commit()
+
     print("[SEED] 1. Seeding Karasangal Gram Panchayat (Pilot GP)...")
     gp = GramPanchayat(
+        block_id=blk_kundrathur.id,
         name="Karasangal Gram Panchayat",
         lgd_code="224150",
+        gp_code="KAR",
         block_name="Kundrathur",
         district_name="Kancheepuram",
         state_name="Tamil Nadu",
@@ -49,7 +68,9 @@ def seed():
         total_households=950,
         total_wards=6,
         latitude=12.9157,
-        longitude=80.0463
+        longitude=80.0463,
+        languages=["en", "ta", "hi"],
+        status="approved",
     )
     db.add(gp)
     db.commit()
@@ -107,6 +128,10 @@ def seed():
     db.refresh(user_worker)
     db.refresh(user_officer)
     db.refresh(user_admin)
+
+    for u in (user_resident, user_worker, user_officer, user_admin):
+        db.add(UserGPAccess(user_id=u.id, gp_id=gp.id, is_default=True))
+    db.commit()
 
     print("[SEED] 3. Seeding Drinking Water Sources (OHTs, Borewells, Wells)...")
     sources = [
@@ -248,6 +273,7 @@ def seed():
             gp_id=gp.id,
             water_source_id=w_src,
             house_id=hid,
+            legacy_house_id=hid,
             resident_name=name,
             ward_no=ward,
             has_tap_connection=tap,
@@ -591,6 +617,7 @@ def seed():
 
     payments = [
         Payment(
+            gp_id=gp.id,
             bill_id=bills[0].id,
             payment_reference="PFMS-TXN-20241022-7789",
             payment_mode="pfms",
@@ -599,6 +626,7 @@ def seed():
             status="processed"
         ),
         Payment(
+            gp_id=gp.id,
             bill_id=bills[1].id,
             payment_reference="PFMS-TXN-20241005-4412",
             payment_mode="pfms",
@@ -638,6 +666,7 @@ def seed():
         res_no = f"RES/{m1_date.year}/{m1.id:02d}/IND{ind.number:02d}"
         if ind.number in [1, 2, 5]:
             d = MeetingDecision(
+                gp_id=gp.id,
                 meeting_id=m1.id,
                 indicator_id=ind.id,
                 resolution_number=res_no,
@@ -651,6 +680,7 @@ def seed():
             )
         elif ind.number in [3, 4]:
             d = MeetingDecision(
+                gp_id=gp.id,
                 meeting_id=m1.id,
                 indicator_id=ind.id,
                 resolution_number=res_no,
@@ -664,6 +694,7 @@ def seed():
             )
         elif ind.number == 6:
             d = MeetingDecision(
+                gp_id=gp.id,
                 meeting_id=m1.id,
                 indicator_id=ind.id,
                 resolution_number=res_no,
@@ -677,6 +708,7 @@ def seed():
             )
         elif ind.number in [7, 8]:
             d = MeetingDecision(
+                gp_id=gp.id,
                 meeting_id=m1.id,
                 indicator_id=ind.id,
                 resolution_number=res_no,
@@ -690,6 +722,7 @@ def seed():
             )
         else:
             d = MeetingDecision(
+                gp_id=gp.id,
                 meeting_id=m1.id,
                 indicator_id=ind.id,
                 resolution_number=res_no,
@@ -729,6 +762,7 @@ def seed():
         res_no = f"RES/{m2_date.year}/{m2.id:02d}/IND{ind.number:02d}"
         if ind.number in [1, 2, 5]:
             fresh_d = MeetingDecision(
+                gp_id=gp.id,
                 meeting_id=m2.id,
                 indicator_id=ind.id,
                 resolution_number=res_no,
@@ -745,6 +779,7 @@ def seed():
         else:
             prev_d = next(d for d in m1_decisions if d.indicator_id == ind.id)
             carried_d = MeetingDecision(
+                gp_id=gp.id,
                 meeting_id=m2.id,
                 indicator_id=ind.id,
                 resolution_number=res_no,
@@ -802,6 +837,7 @@ def seed():
     print("[SEED] 13. Seeding FTK Water Quality Tests...")
     ftk_records = [
         FtkTest(
+            gp_id=gp.id,
             source_id=sources[0].id,
             tested_by_id=user_worker.id,
             test_date=datetime.now(timezone.utc) - timedelta(days=3),
@@ -815,6 +851,7 @@ def seed():
             notes="Main OHT supply water is clear and adequately chlorinated."
         ),
         FtkTest(
+            gp_id=gp.id,
             source_id=sources[1].id,
             tested_by_id=user_worker.id,
             test_date=datetime.now(timezone.utc) - timedelta(days=4),
@@ -828,6 +865,7 @@ def seed():
             notes="School Road OHT tested safe for school and household distribution."
         ),
         FtkTest(
+            gp_id=gp.id,
             source_id=sources[4].id,
             tested_by_id=user_worker.id,
             test_date=datetime.now(timezone.utc) - timedelta(days=6),
@@ -847,6 +885,7 @@ def seed():
     print("[SEED] 14. Seeding Daily Water Supply Checks...")
     supply_checks = [
         SupplyCheck(
+            gp_id=gp.id,
             source_id=sources[0].id,
             checked_by_id=user_worker.id,
             check_date=date.today() - timedelta(days=1),
@@ -858,6 +897,7 @@ def seed():
             remarks="Normal morning supply completed to all 180 connections in Ward 1."
         ),
         SupplyCheck(
+            gp_id=gp.id,
             source_id=sources[1].id,
             checked_by_id=user_worker.id,
             check_date=date.today() - timedelta(days=1),
@@ -875,6 +915,7 @@ def seed():
     print("[SEED] 15. Seeding Initial Audit Log Trail...")
     audit_entries = [
         AuditLog(
+            gp_id=gp.id,
             user_id=user_officer.id,
             action="SEED_DATABASE",
             entity_type="GramPanchayat",
@@ -886,6 +927,7 @@ def seed():
             timestamp=datetime.now(timezone.utc) - timedelta(days=5)
         ),
         AuditLog(
+            gp_id=gp.id,
             user_id=user_officer.id,
             action="VERIFY_INDICATOR_DATA",
             entity_type="IndicatorDataPoint",
@@ -944,6 +986,7 @@ def seed():
 
     for b in sep_bills:
         pay = HouseholdWaterPayment(
+            gp_id=gp.id,
             bill_id=b.id,
             household_id=b.household_id,
             payment_reference=f"UPI/202409/{rcp_counter:04d}",
@@ -1004,6 +1047,7 @@ def seed():
     for idx, b in enumerate(oct_bills):
         if b.amount_paid > 0:
             pay = HouseholdWaterPayment(
+                gp_id=gp.id,
                 bill_id=b.id,
                 household_id=b.household_id,
                 payment_reference=f"PAY-202410-{rcp_counter:04d}",
@@ -1067,6 +1111,7 @@ def seed():
     for idx, b in enumerate(nov_bills):
         if b.amount_paid > 0:
             pay = HouseholdWaterPayment(
+                gp_id=gp.id,
                 bill_id=b.id,
                 household_id=b.household_id,
                 payment_reference=f"PAY-202411-{rcp_counter:04d}",
@@ -1503,8 +1548,361 @@ def seed():
     db.add(wb_approval)
     db.commit()
 
+    # Register seeded evidence paths in StoredFile for Karasangal
+    for ev in evidence_items:
+        if ev.file_url:
+            fkey = ev.file_url.lstrip("/").replace("/", "_")
+            if not db.query(StoredFile).filter(StoredFile.file_key == fkey).first():
+                db.add(StoredFile(
+                    gp_id=gp.id,
+                    file_key=fkey,
+                    file_url=ev.file_url,
+                    storage_path=ev.file_url,
+                    content_type="application/pdf" if ev.file_url.endswith(".pdf") else "image/jpeg",
+                    size_bytes=(ev.file_size_kb or 256) * 1024,
+                    entity_type="Evidence",
+                    entity_id=str(ev.id),
+                    uploaded_by_id=ev.uploaded_by_id,
+                ))
+    db.commit()
+
+    print("[SEED] 30. Seeding 3 Sample GPs (Clearly Labelled Sample Data) & Multi-GP Inspector...")
+    sample_specs = [
+        {
+            "block": blk_kundrathur,
+            "block_name": "Kundrathur",
+            "district_name": "Kancheepuram",
+            "state_name": "Tamil Nadu",
+            "name": "Adappapattu Gram Panchayat (Sample Data)",
+            "lgd_code": "224151",
+            "gp_code": "ADP",
+            "pincode": "601301",
+            "population": 2850,
+            "households_count": 640,
+            "total_wards": 4,
+            "lat": 12.8985,
+            "lon": 80.0312,
+            "languages": ["en", "ta"],
+            "rainfall_mm": 1180.0,
+            "ind_ratios": {1: (600, 640), 2: (510, 640), 3: (6, 8), 4: (3, 4), 5: (7, 8), 6: (75, 100), 7: True, 8: True, 9: False, 10: True},
+        },
+        {
+            "block": blk_kundrathur,
+            "block_name": "Kundrathur",
+            "district_name": "Kancheepuram",
+            "state_name": "Tamil Nadu",
+            "name": "Mudichur Gram Panchayat (Sample Data)",
+            "lgd_code": "224152",
+            "gp_code": "MUD",
+            "pincode": "600048",
+            "population": 5100,
+            "households_count": 1180,
+            "total_wards": 5,
+            "lat": 12.9112,
+            "lon": 80.0684,
+            "languages": ["en", "ta"],
+            "rainfall_mm": 1240.0,
+            "ind_ratios": {1: (890, 1180), 2: (720, 1180), 3: (4, 10), 4: (2, 5), 5: (6, 10), 6: (52, 100), 7: False, 8: True, 9: False, 10: True},
+        },
+        {
+            "block": blk_kattankolathur,
+            "block_name": "Kattankolathur",
+            "district_name": "Chengalpattu",
+            "state_name": "Tamil Nadu",
+            "name": "Vandalur Gram Panchayat (Sample Data)",
+            "lgd_code": "224153",
+            "gp_code": "VDL",
+            "pincode": "600048",
+            "population": 6400,
+            "households_count": 1480,
+            "total_wards": 6,
+            "lat": 12.8924,
+            "lon": 80.0819,
+            "languages": ["en", "ta", "hi"],
+            "rainfall_mm": 1265.0,
+            "ind_ratios": {1: (1420, 1480), 2: (1360, 1480), 3: (9, 10), 4: (5, 5), 5: (10, 10), 6: (92, 100), 7: True, 8: True, 9: True, 10: True},
+        },
+    ]
+
+    sample_gps = []
+    for spec in sample_specs:
+        sgp = _seed_sample_gp(db, spec, indicators, hashed_pwd, user_admin)
+        sample_gps.append(sgp)
+
+    # Multi-GP Block Inspector user with access to Karasangal (default), Adappapattu, Mudichur
+    inspector = User(
+        gp_id=gp.id,
+        username="inspector_kundrathur",
+        email="inspector.kundrathur@tn.gov.in",
+        hashed_password=hashed_pwd,
+        full_name="M. Aravindhan (Multi-GP Block Inspector)",
+        phone="9840998877",
+        role=UserRole.PANCHAYAT_OFFICER.value,
+        ward_no=None,
+        is_active=True,
+    )
+    db.add(inspector)
+    db.flush()
+    db.add(UserGPAccess(user_id=inspector.id, gp_id=gp.id, is_default=True))
+    for sgp in sample_gps[:2]:  # KAR, ADP, MUD (NOT VDL — verifies boundary!)
+        db.add(UserGPAccess(user_id=inspector.id, gp_id=sgp.id, is_default=False))
+    db.commit()
+
     db.close()
-    print("[SEED] SUCCESS: All 27 tables populated with verified sample seed data for Karasangal GP!")
+    print("[SEED] SUCCESS: Pilot Karasangal GP + 3 Sample GPs & Multi-GP Inspector seeded cleanly!")
+
+
+def _seed_sample_gp(db, spec: dict, indicators: list, hashed_pwd: str, admin_user: User) -> GramPanchayat:
+    """Seeds one clearly labelled sample Gram Panchayat using dynamic GP prefix and isolated gp_id."""
+    code = spec["gp_code"]
+    sgp = GramPanchayat(
+        block_id=spec["block"].id,
+        name=spec["name"],
+        lgd_code=spec["lgd_code"],
+        gp_code=code,
+        block_name=spec["block_name"],
+        district_name=spec["district_name"],
+        state_name=spec["state_name"],
+        pincode=spec["pincode"],
+        total_population=spec["population"],
+        total_households=spec["households_count"],
+        total_wards=spec["total_wards"],
+        latitude=spec["lat"],
+        longitude=spec["lon"],
+        languages=spec["languages"],
+        status="approved",
+    )
+    db.add(sgp)
+    db.flush()
+
+    # Grant admin access to this GP
+    db.add(UserGPAccess(user_id=admin_user.id, gp_id=sgp.id, is_default=False))
+
+    # Per-GP demo Officer + Field Worker
+    s_officer = User(
+        gp_id=sgp.id,
+        username=f"officer_{code.lower()}",
+        email=f"officer.{code.lower()}@jalsetu.sample.in",
+        hashed_password=hashed_pwd,
+        full_name=f"[SAMPLE] {code} Panchayat Officer",
+        phone="9000011111",
+        role=UserRole.PANCHAYAT_OFFICER.value,
+        is_active=True,
+    )
+    s_worker = User(
+        gp_id=sgp.id,
+        username=f"worker_{code.lower()}",
+        email=f"worker.{code.lower()}@jalsetu.sample.in",
+        hashed_password=hashed_pwd,
+        full_name=f"[SAMPLE] {code} Field Worker",
+        phone="9000022222",
+        role=UserRole.FIELD_WORKER.value,
+        ward_no=1,
+        is_active=True,
+    )
+    db.add_all([s_officer, s_worker])
+    db.flush()
+    db.add(UserGPAccess(user_id=s_officer.id, gp_id=sgp.id, is_default=True))
+    db.add(UserGPAccess(user_id=s_worker.id, gp_id=sgp.id, is_default=True))
+
+    # Water Sources & Water Bodies
+    oht = WaterSource(
+        gp_id=sgp.id,
+        source_code=f"WS-{code}-OHT-01",
+        name=f"[SAMPLE] {code} Main Overhead Tank (Ward 1)",
+        source_type="overhead_tank",
+        ward_no=1,
+        capacity_litres=45000.0,
+        is_functional=True,
+        latitude=spec["lat"] + 0.001,
+        longitude=spec["lon"] + 0.001,
+    )
+    bw = WaterSource(
+        gp_id=sgp.id,
+        source_code=f"WS-{code}-BW-01",
+        name=f"[SAMPLE] {code} Ward 2 Borewell",
+        source_type="borewell",
+        ward_no=2,
+        capacity_litres=15000.0,
+        is_functional=(code != "MUD"),
+        latitude=spec["lat"] - 0.001,
+        longitude=spec["lon"] - 0.001,
+    )
+    eri = WaterBody(
+        gp_id=sgp.id,
+        body_code=f"WB-{code}-ERI-01",
+        name=f"[SAMPLE] {code} Village Periya Eri",
+        body_type="lake_eri",
+        area_hectares=8.5,
+        storage_capacity_mcft=2.1,
+        is_desilted=(code == "VDL"),
+        needs_repair=(code == "MUD"),
+        latitude=spec["lat"] + 0.002,
+        longitude=spec["lon"] + 0.002,
+    )
+    db.add_all([oht, bw, eri])
+    db.flush()
+
+    # Households using {GPCODE}-Wxx-Hxxx
+    sample_hh = []
+    for i in range(1, 5):
+        ward_i = min(i, spec["total_wards"])
+        hh = Household(
+            gp_id=sgp.id,
+            water_source_id=oht.id if i % 2 == 1 else bw.id,
+            house_id=f"{code}-W{ward_i:02d}-H{i:03d}",
+            resident_name=f"[SAMPLE] Resident {code}-{i:03d}",
+            ward_no=ward_i,
+            has_tap_connection=True,
+            tap_functional=(i != 3 or code == "VDL"),
+            daily_supply_hours=2.5 if (i != 3 or code == "VDL") else 0.5,
+            latitude=spec["lat"] + (0.0004 * i),
+            longitude=spec["lon"] + (0.0004 * i),
+        )
+        sample_hh.append(hh)
+    db.add_all(sample_hh)
+    db.flush()
+
+    # Indicator Data Points
+    ratios = spec["ind_ratios"]
+    for ind in indicators:
+        val = ratios[ind.number]
+        if isinstance(val, bool):
+            raw_val, ach_pct, st = calculate_metric_achievement(ind, 0.0, 0.0, val)
+            dp = IndicatorDataPoint(
+                gp_id=sgp.id,
+                indicator_id=ind.id,
+                recorded_by_id=s_officer.id,
+                period_year=2024,
+                period_month=11,
+                boolean_value=val,
+                calculated_percentage=raw_val,
+                weighted_score=round((ach_pct / 100.0) * ind.current_weight, 2),
+                status=st,
+                remarks=f"[SAMPLE DATA] {code} indicator baseline",
+            )
+        else:
+            num, den = val
+            raw_val, ach_pct, st = calculate_metric_achievement(ind, float(num), float(den), False)
+            dp = IndicatorDataPoint(
+                gp_id=sgp.id,
+                indicator_id=ind.id,
+                recorded_by_id=s_officer.id,
+                period_year=2024,
+                period_month=11,
+                numerator_value=float(num),
+                denominator_value=float(den),
+                calculated_percentage=raw_val,
+                weighted_score=round((ach_pct / 100.0) * ind.current_weight, 2),
+                status=st,
+                remarks=f"[SAMPLE DATA] {code} indicator baseline",
+            )
+        db.add(dp)
+
+    # Task, Complaint, Tariff + 1 Bill, RainfallConfig, PublicBuilding, MeetingDecision
+    db.add(Task(
+        gp_id=sgp.id,
+        indicator_id=indicators[2].id,
+        assigned_to_id=s_worker.id,
+        created_by_id=s_officer.id,
+        title=f"[SAMPLE DATA] Inspect rainwater harvesting pit at {code} School",
+        description=f"[SAMPLE] Remedial inspection for {sgp.name}",
+        due_date=date.today() + timedelta(days=14),
+        priority="medium",
+        status="assigned",
+    ))
+    db.add(Complaint(
+        gp_id=sgp.id,
+        household_id=sample_hh[0].id,
+        assigned_worker_id=s_worker.id,
+        ticket_no=f"GRV-{code}-2024-001",
+        house_id_str=sample_hh[0].house_id,
+        ward_no=1,
+        citizen_phone="9000033333",
+        complaint_type="low_pressure",
+        description=f"[SAMPLE DATA] Low morning pressure reported in {code} Ward 1.",
+        status="open",
+        latitude=spec["lat"],
+        longitude=spec["lon"],
+    ))
+    db.add(WaterTariffConfig(
+        gp_id=sgp.id,
+        tariff_name=f"[SAMPLE] {code} Domestic Water Tariff",
+        monthly_rate=50.0,
+        commercial_rate=120.0,
+        annual_supply_cost=360000.0,
+        due_days=15,
+        is_active=True,
+    ))
+    db.add(HouseholdWaterBill(
+        gp_id=sgp.id,
+        household_id=sample_hh[0].id,
+        bill_number=f"WB-202411-{sample_hh[0].house_id}",
+        billing_month=11,
+        billing_year=2024,
+        bill_date=date(2024, 11, 1),
+        due_date=date(2024, 11, 16),
+        tariff_rate=50.0,
+        arrears_amount=0.0,
+        amount_due=50.0,
+        amount_paid=0.0,
+        balance_due=50.0,
+        status="unpaid",
+    ))
+    db.add(RainfallConfig(
+        gp_id=sgp.id,
+        financial_year="2024-2025",
+        normal_annual_rainfall_mm=spec["rainfall_mm"],
+        northeast_monsoon_pct=52.0,
+        southwest_monsoon_pct=36.0,
+        summer_rainfall_pct=12.0,
+        runoff_coefficient=0.80,
+        rooftop_catchment_sqm=1200.0,
+        rwh_structures_active=4,
+        rwh_structures_target=6,
+        remarks=f"[SAMPLE DATA] Rainfall config for {code}",
+    ))
+    db.add(PublicBuilding(
+        gp_id=sgp.id,
+        building_code=f"BLD-{code}-01",
+        name=f"[SAMPLE] {code} Panchayat Union Primary School",
+        building_type="school",
+        ward_no=1,
+        roof_area_sqm=320.0,
+        roof_type="rcc_concrete",
+        has_existing_rwh=False,
+        space_available_sqm=30.0,
+        soil_note="Sandy loam (sample)",
+        nearest_asset_code=oht.source_code,
+    ))
+    mtg = Meeting(
+        gp_id=sgp.id,
+        chairperson_id=s_officer.id,
+        title=f"[SAMPLE] {code} Gram Sabha Water Review",
+        meeting_type="gram_sabha",
+        meeting_date=datetime.now(timezone.utc) - timedelta(days=12),
+        location=f"{code} Panchayat Hall (Sample Data)",
+        total_attendees=92,
+        women_attendees=48,
+        minutes_text=f"[SAMPLE DATA] Minutes for {code}",
+    )
+    db.add(mtg)
+    db.flush()
+    db.add(MeetingDecision(
+        gp_id=sgp.id,
+        meeting_id=mtg.id,
+        indicator_id=indicators[1].id,
+        resolution_number=f"RES-{code}-2024-01",
+        agenda_topic=f"[SAMPLE] FHTC Expansion in {code}",
+        decision_summary=f"[SAMPLE DATA] Approved ward-wise tap repair schedule for {code}.",
+        responsible_person=s_officer.full_name,
+        deadline=date.today() + timedelta(days=20),
+        status="decided",
+        is_implemented=False,
+    ))
+    db.commit()
+    return sgp
+
 
 if __name__ == "__main__":
     seed()

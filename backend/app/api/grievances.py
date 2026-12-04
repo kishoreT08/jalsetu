@@ -11,6 +11,10 @@ from app.schemas.schemas import (
     ComplaintClassifyRequest, ComplaintClassifyResponse
 )
 from app.api.deps import get_current_user_optional, require_roles
+from app.core.tenant import (
+    TenantContext, get_tenant_context, require_authenticated_tenant,
+    scoped_query, get_scoped_or_404
+)
 from app.services.audit_service import log_audit_event
 from app.services.complaint_classifier import classifier_service, CATEGORY_METADATA
 from app.core.sanitization import sanitize_text, validate_coordinates, validate_phone
@@ -103,10 +107,11 @@ def get_grievances(
     status: Optional[str] = Query(None, description="Filter by status"),
     ward_no: Optional[int] = Query(None, description="Filter by ward"),
     category: Optional[str] = Query(None, description="Filter by category"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
-    """List grievances/complaints with status, ward, and category filter."""
-    query = db.query(Complaint)
+    """List grievances/complaints strictly within the active Gram Panchayat."""
+    query = scoped_query(db, Complaint, tenant.gp_id)
     if status:
         query = query.filter(Complaint.status == status)
     if ward_no:
@@ -120,26 +125,26 @@ def get_grievances(
 def submit_grievance(
     payload: ComplaintCreate,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
     current_user: Optional[User] = Depends(get_current_user_optional)
 ):
     """
-    Public resident grievance submission.
-    Supports low-literacy voice input with audio_note transcription.
-    Automatically classifies complaint into:
-    water_supply, quality, leakage, pond_channel, billing, or other,
-    links to PAI Theme 4 indicator, and routes to the right officer.
+    Resident grievance submission strictly scoped to the active GP.
     """
     desc = sanitize_text(payload.description or "")
     if not desc:
         raise HTTPException(status_code=400, detail="Grievance description cannot be empty")
 
     ward = payload.ward_no
-    if ward < 1 or ward > 6:
-        raise HTTPException(status_code=400, detail="Ward number must be between 1 and 6 for Karasangal GP")
+    if ward < 1 or ward > tenant.total_wards:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Ward number must be between 1 and {tenant.total_wards} for {tenant.gp_name}"
+        )
 
     if payload.latitude is not None and payload.longitude is not None:
         if not validate_coordinates(payload.latitude, payload.longitude):
-            raise HTTPException(status_code=400, detail="Coordinates outside Karasangal GP / Tamil Nadu boundary")
+            raise HTTPException(status_code=400, detail="Coordinates outside valid geographic boundary")
 
     classification = classifier_service.classify(desc)
 
@@ -150,9 +155,9 @@ def submit_grievance(
     assigned_worker_id = classification.assigned_worker_id
     detected_kw = ", ".join(classification.detected_keywords) if classification.detected_keywords else None
 
-    ticket_num = f"GRV-{datetime.now().strftime('%Y%m')}-{uuid.uuid4().hex[:5].upper()}"
+    ticket_num = f"GRV-{tenant.gp_code}-{datetime.now().strftime('%Y%m')}-{uuid.uuid4().hex[:5].upper()}"
     new_c = Complaint(
-        gp_id=1,
+        gp_id=tenant.gp_id,
         ticket_no=ticket_num,
         house_id_str=payload.get_house_id(),
         ward_no=payload.ward_no,
@@ -178,6 +183,7 @@ def submit_grievance(
 
     log_audit_event(
         db=db,
+        gp_id=tenant.gp_id,
         action="SUBMIT_GRIEVANCE",
         entity_type="Complaint",
         entity_id=new_c.ticket_no,
@@ -197,15 +203,14 @@ def update_grievance(
     grievance_id: int,
     payload: ComplaintUpdate,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
     current_user: User = Depends(require_roles([
         UserRole.FIELD_WORKER.value,
         UserRole.PANCHAYAT_OFFICER.value,
         UserRole.ADMIN.value
     ]))
 ):
-    c = db.query(Complaint).filter(Complaint.id == grievance_id).first()
-    if not c:
-        raise HTTPException(status_code=404, detail="Grievance not found")
+    c = get_scoped_or_404(db, Complaint, grievance_id, tenant.gp_id, label="Grievance")
 
     old_status = c.status
     c.status = payload.status
@@ -218,6 +223,7 @@ def update_grievance(
 
     log_audit_event(
         db=db,
+        gp_id=tenant.gp_id,
         action="UPDATE_GRIEVANCE",
         entity_type="Complaint",
         entity_id=c.ticket_no,

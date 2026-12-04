@@ -26,6 +26,13 @@ from app.core.database import get_db
 from app.core.rate_limiter import rate_limiter
 from app.core.sanitization import sanitize_text
 from app.api.deps import get_current_user, get_current_user_optional
+from app.core.tenant import (
+    TenantContext,
+    get_tenant_context,
+    require_authenticated_tenant,
+    scoped_query,
+    get_scoped_or_404,
+)
 from app.models.models import AIPendingAction, AIFeedback, Household, User, UserRole
 from app.services.audit_service import log_audit_event
 from app.services.ai_provider import (
@@ -82,12 +89,13 @@ def _get_client_ip(request: Request) -> str:
     return request.client.host if request.client else "127.0.0.1"
 
 
-def _effective_user(user: Optional[User]) -> User:
-    """Returns authenticated User or a transient read-only resident proxy for unauthenticated callers."""
+def _effective_user(user: Optional[User], gp_id: int = 1) -> User:
+    """Returns authenticated User or a transient read-only resident proxy scoped to active GP."""
     if user is not None:
         return user
     return User(
         id=0,
+        gp_id=gp_id,
         username="anonymous_resident",
         full_name="Public Resident",
         role=UserRole.RESIDENT.value,
@@ -101,6 +109,7 @@ def _maybe_propose_fallback_write(
     effective_user: User,
     client_ip: str,
     proposed_actions: List[Dict[str, Any]],
+    tenant: TenantContext,
 ) -> Optional[str]:
     """
     Parses explicit household tap update intents during deterministic offline fallback
@@ -120,14 +129,16 @@ def _maybe_propose_fallback_write(
     if not any(v in low for v in ["update", "set", "change", "mark", "record", "fix", "மாற்று", "अपडेट", "बदल"]):
         return None
 
-    house_match = re.search(r"(KAR-W\d{2}-H\d{3})", raw_message, re.IGNORECASE)
+    house_match = re.search(r"([A-Z0-9]{2,12}-W\d{2}-H\d{3})", raw_message, re.IGNORECASE)
     if house_match:
         house_id = house_match.group(1).upper()
     else:
-        sample = db.query(Household).filter(Household.tap_functional == False).order_by(Household.id.asc()).first()
+        sample = scoped_query(db, Household, tenant.gp_id).filter(Household.tap_functional == False).order_by(Household.id.asc()).first()
         if not sample:
-            sample = db.query(Household).order_by(Household.id.asc()).first()
-        house_id = sample.house_id if sample else "KAR-W01-H001"
+            sample = scoped_query(db, Household, tenant.gp_id).order_by(Household.id.asc()).first()
+        if not sample:
+            return None
+        house_id = sample.house_id
 
     desired_status = "functional"
     if any(k in low for k in ["non_functional", "non-functional", "broken", "not working", "fault"]):
@@ -148,6 +159,7 @@ def _maybe_propose_fallback_write(
         original_message=raw_message,
         ip_address=client_ip,
         proposed_actions_collector=proposed_actions,
+        gp_id=tenant.gp_id,
     )
     if res.get("error"):
         return f"Could not prepare tap update proposal: {res['error']}"
@@ -165,15 +177,16 @@ def ai_chat(
     request: Request,
     db: Session = Depends(get_db),
     auth_user: Optional[User] = Depends(get_current_user_optional),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """
-    Server-side AI chat endpoint.
+    Server-side AI chat endpoint scoped strictly to active Gram Panchayat.
     Never exposes AI keys to clients, wraps untrusted input as data, enforces RBAC on tools,
     and requires explicit human confirmation for any proposed write.
     """
     started_at = time.time()
     client_ip = _get_client_ip(request)
-    effective_user = _effective_user(auth_user)
+    effective_user = _effective_user(auth_user, gp_id=tenant.gp_id)
     server_role = effective_user.role
 
     # Input length & request size validation
@@ -217,6 +230,7 @@ def ai_chat(
             },
             performed_by=auth_user,
             ip_address=client_ip,
+            gp_id=tenant.gp_id,
         )
         return {
             "reply": (
@@ -242,6 +256,7 @@ def ai_chat(
             tool_name="propose_update_household_tap" if "tap" in raw_message.lower() or "குழாய்" in raw_message or "नल" in raw_message else "chat_write_request",
             original_message=raw_message,
             ip_address=client_ip,
+            gp_id=tenant.gp_id,
         )
         lang = detect_language_hint(raw_message, preferred_language=payload.language)
         if lang == "ta":
@@ -280,7 +295,7 @@ def ai_chat(
     })
 
     provider = get_ai_provider()
-    system_prompt = build_system_prompt(server_role)
+    system_prompt = build_system_prompt(server_role, gp=tenant.gp)
     allowed_tools = get_allowed_tools_for_role(server_role)
     proposed_actions: List[Dict[str, Any]] = []
     tools_used: List[str] = []
@@ -341,6 +356,7 @@ def ai_chat(
                     original_message=raw_message,
                     ip_address=client_ip,
                     proposed_actions_collector=proposed_actions,
+                    gp_id=tenant.gp_id,
                 )
                 tool_results_blocks.append({
                     "type": "tool_result",
@@ -374,6 +390,7 @@ def ai_chat(
             effective_user=effective_user,
             client_ip=client_ip,
             proposed_actions=proposed_actions,
+            tenant=tenant,
         )
         fb = build_rule_based_fallback(
             db=db,
@@ -381,6 +398,7 @@ def ai_chat(
             current_user=effective_user,
             unavailable_reason=str(exc),
             preferred_language=payload.language,
+            gp_id=tenant.gp_id,
         )
         tools = list(fb["tools_used"])
         data_used = list(fb.get("data_used", []))
@@ -410,9 +428,10 @@ def ai_chat_stream(
     request: Request,
     db: Session = Depends(get_db),
     auth_user: Optional[User] = Depends(get_current_user_optional),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """Streaming NDJSON wrapper around ai_chat so the UI renders progressive chunks safely."""
-    result = ai_chat(payload=payload, request=request, db=db, auth_user=auth_user)
+    result = ai_chat(payload=payload, request=request, db=db, auth_user=auth_user, tenant=tenant)
 
     def _event_generator():
         words = (result.get("reply") or "").split(" ")
@@ -432,9 +451,11 @@ def submit_ai_feedback(
     payload: AIFeedbackRequest,
     db: Session = Depends(get_db),
     auth_user: Optional[User] = Depends(get_current_user_optional),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """Stores thumbs up/down feedback on assistant answers for governance review."""
     fb = AIFeedback(
+        gp_id=tenant.gp_id,
         user_id=auth_user.id if auth_user else None,
         user_role=auth_user.role if auth_user else UserRole.RESIDENT.value,
         language=payload.language,
@@ -453,9 +474,10 @@ def submit_ai_feedback(
 def list_user_ai_actions(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
 ):
-    """List pending and recent AI-proposed actions belonging to the authenticated user (or all for Admin)."""
-    query = db.query(AIPendingAction)
+    """List pending and recent AI-proposed actions belonging to the authenticated user in active GP."""
+    query = scoped_query(db, AIPendingAction, tenant.gp_id)
     if current_user.role != UserRole.ADMIN.value:
         query = query.filter(AIPendingAction.user_id == current_user.id)
     rows = query.order_by(AIPendingAction.created_at.desc()).limit(30).all()
@@ -483,15 +505,14 @@ def confirm_ai_action(
     body: Optional[ConfirmActionRequest] = Body(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
 ):
     """
-    Applies a pending AI-proposed action after explicit human confirmation.
+    Applies a pending AI-proposed action after explicit human confirmation within active GP.
     Accepts optional override_payload (from Confirm Card Edit mode) which still passes
     through the SAME validated domain service functions used by normal UI endpoints.
     """
-    pending = db.query(AIPendingAction).filter(AIPendingAction.id == action_id).first()
-    if not pending:
-        raise HTTPException(status_code=404, detail="Pending AI action not found.")
+    pending = get_scoped_or_404(db, AIPendingAction, action_id, tenant.gp_id, label="Pending AI action")
 
     if pending.user_id != current_user.id and current_user.role != UserRole.ADMIN.value:
         raise HTTPException(status_code=403, detail="You can only confirm your own pending actions.")
@@ -515,6 +536,7 @@ def confirm_ai_action(
         tool_name=pending.tool_name,
         original_message=pending.original_message or "",
         ip_address=client_ip,
+        gp_id=tenant.gp_id,
     )
     if refusal:
         raise HTTPException(status_code=403, detail=refusal)
@@ -546,6 +568,7 @@ def confirm_ai_action(
                 original_message=pending.original_message,
                 action_id=pending.id,
                 ip_address=client_ip,
+                gp_id=tenant.gp_id,
             )
             entity_type = "IndicatorDataPoint"
             entity_id = str(res["dp"].id)
@@ -560,6 +583,7 @@ def confirm_ai_action(
                 original_message=pending.original_message,
                 action_id=pending.id,
                 ip_address=client_ip,
+                gp_id=tenant.gp_id,
             )
             entity_type = "Household"
             entity_id = res["household"].house_id
@@ -575,6 +599,7 @@ def confirm_ai_action(
                 original_message=pending.original_message,
                 action_id=pending.id,
                 ip_address=client_ip,
+                gp_id=tenant.gp_id,
             )
             entity_type = "WaterLevelLog"
             entity_id = str(res["water_level_log"].id)
@@ -590,6 +615,7 @@ def confirm_ai_action(
                 original_message=pending.original_message,
                 action_id=pending.id,
                 ip_address=client_ip,
+                gp_id=tenant.gp_id,
             )
             entity_type = "Task"
             entity_id = str(res["task"].id)
@@ -604,6 +630,7 @@ def confirm_ai_action(
                 original_message=pending.original_message,
                 action_id=pending.id,
                 ip_address=client_ip,
+                gp_id=tenant.gp_id,
             )
             entity_type = "AssistantNote"
             entity_id = str(res["note"].id)
@@ -643,11 +670,10 @@ def cancel_ai_action(
     request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
 ):
     """Cancels a pending AI action without altering any domain data."""
-    pending = db.query(AIPendingAction).filter(AIPendingAction.id == action_id).first()
-    if not pending:
-        raise HTTPException(status_code=404, detail="Pending AI action not found.")
+    pending = get_scoped_or_404(db, AIPendingAction, action_id, tenant.gp_id, label="Pending AI action")
 
     if pending.user_id != current_user.id and current_user.role != UserRole.ADMIN.value:
         raise HTTPException(status_code=403, detail="You can only cancel your own pending actions.")
@@ -665,6 +691,7 @@ def cancel_ai_action(
         new_values={"source": "ai_assistant", "user": current_user.username, "status": "cancelled"},
         performed_by=current_user,
         ip_address=_get_client_ip(request),
+        gp_id=tenant.gp_id,
     )
     db.commit()
     return {"action_id": pending.id, "status": "cancelled"}
@@ -676,11 +703,10 @@ def undo_confirmed_ai_action(
     request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
 ):
     """Reverts a confirmed AI action within the 10-minute undo window."""
-    pending = db.query(AIPendingAction).filter(AIPendingAction.id == action_id).first()
-    if not pending:
-        raise HTTPException(status_code=404, detail="AI action not found.")
+    pending = get_scoped_or_404(db, AIPendingAction, action_id, tenant.gp_id, label="AI action")
 
     if (
         pending.user_id != current_user.id

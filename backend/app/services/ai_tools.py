@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from app.core.sanitization import sanitize_text
+from app.core.tenant import resolve_household_in_gp
 from app.models.models import (
     Indicator, IndicatorDataPoint, Household, WaterSource, WaterBody,
     WaterLevelLog, Task, Meeting, MeetingDecision, RainfallConfig,
@@ -276,8 +277,8 @@ def tool_get_scorecard(db: Session, gp_id: int = 1) -> Dict[str, Any]:
             "status": dp.status,
         })
     return scrub_pii({
-        "gram_panchayat": gp.name if gp else "Karasangal Gram Panchayat",
-        "lgd_code": gp.lgd_code if gp else "224150",
+        "gram_panchayat": gp.name if gp else f"Gram Panchayat #{gp_id}",
+        "lgd_code": gp.lgd_code if gp else "N/A",
         **score,
         "indicators": sorted(items, key=lambda x: x["number"]),
     })
@@ -343,8 +344,8 @@ def tool_list_priority_gaps(db: Session, gp_id: int = 1) -> Dict[str, Any]:
     return scrub_pii(gaps)
 
 
-def tool_get_households_summary(db: Session, ward: Optional[int] = None) -> Dict[str, Any]:
-    query = db.query(Household)
+def tool_get_households_summary(db: Session, ward: Optional[int] = None, gp_id: int = 1) -> Dict[str, Any]:
+    query = db.query(Household).filter(Household.gp_id == gp_id)
     if ward is not None:
         query = query.filter(Household.ward_no == int(ward))
     rows = query.order_by(Household.ward_no, Household.house_id).all()
@@ -381,9 +382,9 @@ def tool_get_households_summary(db: Session, ward: Optional[int] = None) -> Dict
     })
 
 
-def tool_get_water_assets(db: Session) -> Dict[str, Any]:
-    sources = db.query(WaterSource).order_by(WaterSource.ward_no).all()
-    bodies = db.query(WaterBody).order_by(WaterBody.body_code).all()
+def tool_get_water_assets(db: Session, gp_id: int = 1) -> Dict[str, Any]:
+    sources = db.query(WaterSource).filter(WaterSource.gp_id == gp_id).order_by(WaterSource.ward_no).all()
+    bodies = db.query(WaterBody).filter(WaterBody.gp_id == gp_id).order_by(WaterBody.body_code).all()
     return scrub_pii({
         "water_sources": [
             {
@@ -418,14 +419,18 @@ def tool_get_water_levels(
     db: Session,
     asset: str,
     start_date: Optional[str] = None,
-    end_date: Optional[str] = None
+    end_date: Optional[str] = None,
+    gp_id: int = 1,
 ) -> Dict[str, Any]:
-    asset_type, resolved = resolve_water_asset(db, asset)
+    asset_type, resolved = resolve_water_asset(db, asset, gp_id=gp_id)
     if not resolved:
         return {"error": f"Water asset '{asset}' not found."}
 
     code = resolved.body_code if asset_type == "water_body" else resolved.source_code
-    query = db.query(WaterLevelLog).filter(WaterLevelLog.asset_code == code)
+    query = db.query(WaterLevelLog).filter(
+        WaterLevelLog.gp_id == gp_id,
+        WaterLevelLog.asset_code == code,
+    )
 
     if start_date:
         try:
@@ -459,8 +464,13 @@ def tool_get_water_levels(
     })
 
 
-def tool_get_open_tasks(db: Session) -> Dict[str, Any]:
-    tasks = db.query(Task).filter(Task.status != "completed").order_by(Task.due_date.asc()).all()
+def tool_get_open_tasks(db: Session, gp_id: int = 1) -> Dict[str, Any]:
+    tasks = (
+        db.query(Task)
+        .filter(Task.gp_id == gp_id, Task.status != "completed")
+        .order_by(Task.due_date.asc())
+        .all()
+    )
     indicators = {i.id: i for i in db.query(Indicator).all()}
     users = {u.id: u for u in db.query(User).all()}
     today = date.today()
@@ -483,9 +493,15 @@ def tool_get_open_tasks(db: Session) -> Dict[str, Any]:
     })
 
 
-def tool_get_gram_sabha_decisions(db: Session) -> Dict[str, Any]:
-    decisions = db.query(MeetingDecision).order_by(MeetingDecision.id.desc()).limit(30).all()
-    meetings = {m.id: m for m in db.query(Meeting).all()}
+def tool_get_gram_sabha_decisions(db: Session, gp_id: int = 1) -> Dict[str, Any]:
+    decisions = (
+        db.query(MeetingDecision)
+        .filter(MeetingDecision.gp_id == gp_id)
+        .order_by(MeetingDecision.id.desc())
+        .limit(30)
+        .all()
+    )
+    meetings = {m.id: m for m in db.query(Meeting).filter(Meeting.gp_id == gp_id).all()}
     indicators = {i.id: i for i in db.query(Indicator).all()}
     today = date.today()
 
@@ -541,7 +557,8 @@ def _check_write_permission(
     current_user: User,
     tool_name: str,
     original_message: str,
-    ip_address: Optional[str] = None
+    ip_address: Optional[str] = None,
+    gp_id: Optional[int] = None,
 ) -> Optional[str]:
     """
     Checks server-derived user role. If denied, logs an audit entry and returns refusal message.
@@ -561,6 +578,7 @@ def _check_write_permission(
         allowed = False
 
     if not allowed:
+        effective_gp = gp_id or getattr(current_user, "gp_id", None) or 1
         log_audit_event(
             db=db,
             action="AI_WRITE_REFUSED",
@@ -577,6 +595,7 @@ def _check_write_permission(
             },
             performed_by=current_user,
             ip_address=ip_address,
+            gp_id=effective_gp,
         )
         return (
             f"Permission denied: Role '{role}' is not authorized to propose '{tool_name}'. "
@@ -595,13 +614,16 @@ def _save_pending_action(
     after_state: Dict[str, Any],
     original_message: str,
     validation_warning: Optional[str] = None,
+    gp_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(minutes=PENDING_EXPIRY_MINUTES)
     action_id = str(uuid.uuid4())
+    effective_gp = gp_id or getattr(current_user, "gp_id", None) or 1
 
     record = AIPendingAction(
         id=action_id,
+        gp_id=effective_gp,
         user_id=current_user.id,
         user_role=current_user.role,
         action_type=action_type,
@@ -641,35 +663,39 @@ def execute_ai_tool(
     original_message: str = "",
     ip_address: Optional[str] = None,
     proposed_actions_collector: Optional[List[Dict[str, Any]]] = None,
+    gp_id: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Executes one read or propose-only AI tool under strict RBAC and PII scrubbing."""
+    """Executes one read or propose-only AI tool under strict GP scoping, RBAC, and PII scrubbing."""
     args = tool_args or {}
+    effective_gp_id = gp_id or getattr(current_user, "gp_id", None) or 1
 
     # Read tools
     if tool_name == "get_scorecard":
-        return tool_get_scorecard(db)
+        return tool_get_scorecard(db, gp_id=effective_gp_id)
     if tool_name == "get_indicator":
-        return tool_get_indicator(db, str(args.get("id", "")))
+        return tool_get_indicator(db, str(args.get("id", "")), gp_id=effective_gp_id)
     if tool_name == "list_priority_gaps":
-        return tool_list_priority_gaps(db)
+        return tool_list_priority_gaps(db, gp_id=effective_gp_id)
     if tool_name == "get_households_summary":
-        return tool_get_households_summary(db, args.get("ward"))
+        return tool_get_households_summary(db, args.get("ward"), gp_id=effective_gp_id)
     if tool_name == "get_water_assets":
-        return tool_get_water_assets(db)
+        return tool_get_water_assets(db, gp_id=effective_gp_id)
     if tool_name == "get_water_levels":
         return tool_get_water_levels(
-            db, str(args.get("asset", "")), args.get("start_date"), args.get("end_date")
+            db, str(args.get("asset", "")), args.get("start_date"), args.get("end_date"), gp_id=effective_gp_id
         )
     if tool_name == "get_open_tasks":
-        return tool_get_open_tasks(db)
+        return tool_get_open_tasks(db, gp_id=effective_gp_id)
     if tool_name == "get_gram_sabha_decisions":
-        return tool_get_gram_sabha_decisions(db)
+        return tool_get_gram_sabha_decisions(db, gp_id=effective_gp_id)
     if tool_name == "get_rainfall_config":
-        return tool_get_rainfall_config(db)
+        return tool_get_rainfall_config(db, gp_id=effective_gp_id)
 
     # Write tools (PROPOSE ONLY)
     if tool_name in WRITE_TOOL_NAMES:
-        refusal = _check_write_permission(db, current_user, tool_name, original_message, ip_address)
+        refusal = _check_write_permission(
+            db, current_user, tool_name, original_message, ip_address, gp_id=effective_gp_id
+        )
         if refusal:
             return {"error": refusal, "permission_denied": True}
 
@@ -681,7 +707,7 @@ def execute_ai_tool(
             den = args.get("denominator")
             bval = args.get("boolean_value")
             note = sanitize_text(str(args.get("note", "")))
-            before, after, warning = compute_indicator_preview(db, ind, num, den, bval)
+            before, after, warning = compute_indicator_preview(db, ind, num, den, bval, gp_id=effective_gp_id)
             after["remarks"] = note or before.get("remarks")
             proposal = _save_pending_action(
                 db=db,
@@ -699,6 +725,7 @@ def execute_ai_tool(
                 after_state=after,
                 original_message=original_message,
                 validation_warning=warning,
+                gp_id=effective_gp_id,
             )
             if proposed_actions_collector is not None:
                 proposed_actions_collector.append(proposal)
@@ -706,9 +733,9 @@ def execute_ai_tool(
 
         if tool_name == "propose_update_household_tap":
             hid = str(args.get("house_id", "")).strip().upper()
-            hh = db.query(Household).filter(Household.house_id == hid).first()
+            hh = resolve_household_in_gp(db, effective_gp_id, hid)
             if not hh:
-                return {"error": f"Household '{hid}' not found."}
+                return {"error": f"Household '{hid}' not found in active Gram Panchayat."}
             try:
                 has_tap, is_func, canonical = normalize_tap_status(str(args.get("status", "")))
             except DomainValidationError as exc:
@@ -734,21 +761,25 @@ def execute_ai_tool(
                 current_user=current_user,
                 action_type="update_household_tap",
                 tool_name=tool_name,
-                payload={"house_id": hid, "status": canonical, "supply_hours": supply_hrs},
+                payload={"house_id": hh.house_id, "status": canonical, "supply_hours": supply_hrs},
                 before_state=before,
                 after_state=after,
                 original_message=original_message,
+                gp_id=effective_gp_id,
             )
             if proposed_actions_collector is not None:
                 proposed_actions_collector.append(proposal)
             return proposal
 
         if tool_name == "propose_record_water_level":
-            atype, asset = resolve_water_asset(db, args.get("asset_id"))
+            atype, asset = resolve_water_asset(db, args.get("asset_id"), gp_id=effective_gp_id)
             if not asset:
-                return {"error": f"Water asset '{args.get('asset_id')}' not found."}
+                return {"error": f"Water asset '{args.get('asset_id')}' not found in active Gram Panchayat."}
             code = asset.body_code if atype == "water_body" else asset.source_code
-            latest = db.query(WaterLevelLog).filter(WaterLevelLog.asset_code == code).order_by(
+            latest = db.query(WaterLevelLog).filter(
+                WaterLevelLog.gp_id == effective_gp_id,
+                WaterLevelLog.asset_code == code,
+            ).order_by(
                 WaterLevelLog.recorded_date.desc()
             ).first()
             before = {
@@ -777,6 +808,7 @@ def execute_ai_tool(
                 before_state=before,
                 after_state=after,
                 original_message=original_message,
+                gp_id=effective_gp_id,
             )
             if proposed_actions_collector is not None:
                 proposed_actions_collector.append(proposal)
@@ -806,6 +838,7 @@ def execute_ai_tool(
                 before_state=before,
                 after_state=after,
                 original_message=original_message,
+                gp_id=effective_gp_id,
             )
             if proposed_actions_collector is not None:
                 proposed_actions_collector.append(proposal)
@@ -830,6 +863,7 @@ def execute_ai_tool(
                 before_state=before,
                 after_state=after,
                 original_message=original_message,
+                gp_id=effective_gp_id,
             )
             if proposed_actions_collector is not None:
                 proposed_actions_collector.append(proposal)

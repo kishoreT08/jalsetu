@@ -45,41 +45,45 @@ def resolve_indicator(db: Session, indicator_ref: Any) -> Optional[Indicator]:
     return db.query(Indicator).filter(Indicator.code == ref_str).first()
 
 
-def resolve_water_asset(db: Session, asset_ref: Any) -> Tuple[Optional[str], Optional[Any]]:
+def resolve_water_asset(db: Session, asset_ref: Any, gp_id: Optional[int] = None) -> Tuple[Optional[str], Optional[Any]]:
     """
     Resolves a WaterSource or WaterBody by ID, prefixed ID (e.g. 'WB-ERI-01', 'SRC-OHT-01'),
-    or partial case-insensitive name match.
+    or partial case-insensitive name match, strictly scoped to gp_id when provided.
     """
     if asset_ref is None:
         return None, None
     ref = str(asset_ref).strip()
-    # Try exact code match on WaterBody and WaterSource first
-    body = db.query(WaterBody).filter(WaterBody.body_code.ilike(ref)).first()
+
+    def _q(model):
+        q = db.query(model)
+        if gp_id is not None:
+            q = q.filter(model.gp_id == int(gp_id))
+        return q
+
+    body = _q(WaterBody).filter(WaterBody.body_code.ilike(ref)).first()
     if body:
         return "water_body", body
-    source = db.query(WaterSource).filter(WaterSource.source_code.ilike(ref)).first()
+    source = _q(WaterSource).filter(WaterSource.source_code.ilike(ref)).first()
     if source:
         return "water_source", source
 
-    # Try numeric ID (assets.py maps bodies to 1000 + b.id, sources to s.id)
     if ref.isdigit():
         num = int(ref)
         if num >= 1000:
-            body = db.query(WaterBody).filter(WaterBody.id == (num - 1000)).first()
+            body = _q(WaterBody).filter(WaterBody.id == (num - 1000)).first()
             if body:
                 return "water_body", body
-        source = db.query(WaterSource).filter(WaterSource.id == num).first()
+        source = _q(WaterSource).filter(WaterSource.id == num).first()
         if source:
             return "water_source", source
-        body = db.query(WaterBody).filter(WaterBody.id == num).first()
+        body = _q(WaterBody).filter(WaterBody.id == num).first()
         if body:
             return "water_body", body
 
-    # Try partial name match
-    body = db.query(WaterBody).filter(WaterBody.name.ilike(f"%{ref}%")).first()
+    body = _q(WaterBody).filter(WaterBody.name.ilike(f"%{ref}%")).first()
     if body:
         return "water_body", body
-    source = db.query(WaterSource).filter(WaterSource.name.ilike(f"%{ref}%")).first()
+    source = _q(WaterSource).filter(WaterSource.name.ilike(f"%{ref}%")).first()
     if source:
         return "water_source", source
     return None, None
@@ -191,7 +195,10 @@ def apply_indicator_update(
     """
     dp = None
     if metric_id is not None:
-        dp = db.query(IndicatorDataPoint).filter(IndicatorDataPoint.id == metric_id).first()
+        dp = db.query(IndicatorDataPoint).filter(
+            IndicatorDataPoint.id == metric_id,
+            IndicatorDataPoint.gp_id == gp_id
+        ).first()
         if not dp:
             raise DomainValidationError(f"Indicator data point {metric_id} not found.")
         indicator = db.query(Indicator).filter(Indicator.id == dp.indicator_id).first()
@@ -283,6 +290,7 @@ def apply_indicator_update(
 
     audit_entry = log_audit_event(
         db=db,
+        gp_id=dp.gp_id,
         action="AI_UPDATE_INDICATOR" if audit_source == "ai_assistant" else "UPDATE_METRIC",
         entity_type="IndicatorDataPoint",
         entity_id=str(dp.id),
@@ -325,16 +333,21 @@ def apply_household_tap_update(
     house_id: str,
     status_str: str,
     supply_hours: Optional[float] = None,
+    gp_id: Optional[int] = None,
     audit_source: str = "ai_assistant",
     original_message: Optional[str] = None,
     action_id: Optional[str] = None,
     ip_address: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Shared validated service to update a household's tap status and daily supply hours."""
+    """Shared validated service to update a household's tap status and daily supply hours (tenant-scoped)."""
+    target_gp = gp_id or current_user.gp_id or 1
     clean_hid = (house_id or "").strip().upper()
-    hh = db.query(Household).filter(Household.house_id == clean_hid).first()
+    hh = db.query(Household).filter(
+        Household.gp_id == int(target_gp),
+        (Household.house_id == clean_hid) | (Household.legacy_house_id == clean_hid)
+    ).first()
     if not hh:
-        raise DomainValidationError(f"Household '{clean_hid}' not found.")
+        raise DomainValidationError(f"Household '{clean_hid}' not found in active Gram Panchayat.")
 
     has_tap, is_func, canonical = normalize_tap_status(status_str)
     if supply_hours is not None:
@@ -369,6 +382,7 @@ def apply_household_tap_update(
 
     audit_entry = log_audit_event(
         db=db,
+        gp_id=hh.gp_id,
         action="AI_UPDATE_HOUSEHOLD_TAP" if audit_source == "ai_assistant" else "UPDATE_HOUSEHOLD_TAP",
         entity_type="Household",
         entity_id=hh.house_id,
@@ -396,15 +410,17 @@ def apply_water_level_record(
     date_str: Optional[str] = None,
     unit: str = "meters",
     remarks: Optional[str] = None,
+    gp_id: Optional[int] = None,
     audit_source: str = "ai_assistant",
     original_message: Optional[str] = None,
     action_id: Optional[str] = None,
     ip_address: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Shared validated service to log a water level reading for a source or water body."""
-    asset_type, asset = resolve_water_asset(db, asset_ref)
+    target_gp = gp_id or current_user.gp_id or 1
+    asset_type, asset = resolve_water_asset(db, asset_ref, gp_id=int(target_gp))
     if not asset:
-        raise DomainValidationError(f"Water asset '{asset_ref}' not found.")
+        raise DomainValidationError(f"Water asset '{asset_ref}' not found in active Gram Panchayat.")
 
     if value is None or value < 0 or value > 500:
         raise DomainValidationError("Water level value must be between 0 and 500.")
@@ -457,6 +473,7 @@ def apply_water_level_record(
 
     audit_entry = log_audit_event(
         db=db,
+        gp_id=asset.gp_id,
         action="AI_RECORD_WATER_LEVEL" if audit_source == "ai_assistant" else "RECORD_WATER_LEVEL",
         entity_type="WaterLevelLog",
         entity_id=str(row.id),
@@ -485,12 +502,14 @@ def apply_create_task(
     due_date_str: Optional[str] = None,
     priority: str = "medium",
     description: Optional[str] = None,
+    gp_id: Optional[int] = None,
     audit_source: str = "ai_assistant",
     original_message: Optional[str] = None,
     action_id: Optional[str] = None,
     ip_address: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Shared validated service to create a remedial task."""
+    """Shared validated service to create a remedial task (tenant-scoped)."""
+    target_gp = gp_id or current_user.gp_id or 1
     clean_title = sanitize_text(title)
     if len(clean_title) < 3 or len(clean_title) > 200:
         raise DomainValidationError("Task title must be between 3 and 200 characters.")
@@ -503,9 +522,13 @@ def apply_create_task(
     if norm_role not in (UserRole.FIELD_WORKER.value, UserRole.PANCHAYAT_OFFICER.value, UserRole.RESIDENT.value):
         raise DomainValidationError(f"Invalid assignee_role '{assignee_role}'.")
 
-    assignee = db.query(User).filter(User.role == norm_role, User.is_active == True).first()
+    assignee = db.query(User).filter(
+        User.gp_id == int(target_gp),
+        User.role == norm_role,
+        User.is_active == True
+    ).first()
     if not assignee:
-        raise DomainValidationError(f"No active user found for role '{norm_role}'.")
+        assignee = current_user
 
     if due_date_str:
         try:
@@ -522,7 +545,7 @@ def apply_create_task(
     clean_desc = sanitize_text(description) if description else f"Created via {audit_source} for {ind.code}."
 
     new_task = Task(
-        gp_id=1,
+        gp_id=int(target_gp),
         indicator_id=ind.id,
         assigned_to_id=assignee.id,
         created_by_id=current_user.id,
@@ -536,6 +559,7 @@ def apply_create_task(
     db.flush()
 
     notif = TaskNotification(
+        gp_id=int(target_gp),
         task_id=new_task.id,
         recipient_id=assignee.id,
         notification_type="task_assigned",
@@ -560,6 +584,7 @@ def apply_create_task(
 
     audit_entry = log_audit_event(
         db=db,
+        gp_id=int(target_gp),
         action="AI_CREATE_TASK" if audit_source == "ai_assistant" else "CREATE_TASK",
         entity_type="Task",
         entity_id=str(new_task.id),
@@ -585,12 +610,14 @@ def apply_add_note(
     note_text: str,
     indicator_ref: Optional[Any] = None,
     asset_ref: Optional[Any] = None,
+    gp_id: Optional[int] = None,
     audit_source: str = "ai_assistant",
     original_message: Optional[str] = None,
     action_id: Optional[str] = None,
     ip_address: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Shared validated service to attach a governance or field observation note."""
+    """Shared validated service to attach a governance or field observation note (tenant-scoped)."""
+    target_gp = gp_id or current_user.gp_id or 1
     clean_note = sanitize_text(note_text)
     if len(clean_note) < 3 or len(clean_note) > 2000:
         raise DomainValidationError("Note text must be between 3 and 2000 characters.")
@@ -604,13 +631,13 @@ def apply_add_note(
 
     asset_code = None
     if asset_ref:
-        atype, asset = resolve_water_asset(db, asset_ref)
+        atype, asset = resolve_water_asset(db, asset_ref, gp_id=int(target_gp))
         if not asset:
-            raise DomainValidationError(f"Water asset '{asset_ref}' not found.")
+            raise DomainValidationError(f"Water asset '{asset_ref}' not found in active Gram Panchayat.")
         asset_code = asset.body_code if atype == "water_body" else asset.source_code
 
     note_row = AssistantNote(
-        gp_id=1,
+        gp_id=int(target_gp),
         indicator_code=ind_code,
         asset_code=asset_code,
         note_text=clean_note,
@@ -633,6 +660,7 @@ def apply_add_note(
 
     audit_entry = log_audit_event(
         db=db,
+        gp_id=int(target_gp),
         action="AI_ADD_NOTE" if audit_source == "ai_assistant" else "ADD_NOTE",
         entity_type="AssistantNote",
         entity_id=str(note_row.id),
@@ -700,20 +728,23 @@ def undo_ai_action(
             reason=f"Undo of AI action {pending_action.id}",
         ))
     elif atype == "update_household_tap":
-        hh = db.query(Household).filter(Household.house_id == entity_id).first()
+        hh = db.query(Household).filter(
+            Household.gp_id == pending_action.gp_id,
+            Household.house_id == entity_id
+        ).first()
         if not hh:
             raise DomainValidationError("Target Household no longer exists.")
         hh.has_tap_connection = before.get("has_tap_connection", True)
         hh.tap_functional = before.get("tap_functional", True)
         hh.daily_supply_hours = before.get("daily_supply_hours", 0.0)
     elif atype == "record_water_level":
-        db.query(WaterLevelLog).filter(WaterLevelLog.id == int(entity_id)).delete()
+        db.query(WaterLevelLog).filter(WaterLevelLog.id == int(entity_id), WaterLevelLog.gp_id == pending_action.gp_id).delete()
     elif atype == "create_task":
         tid = int(entity_id)
-        db.query(TaskNotification).filter(TaskNotification.task_id == tid).delete()
-        db.query(Task).filter(Task.id == tid).delete()
+        db.query(TaskNotification).filter(TaskNotification.task_id == tid, TaskNotification.gp_id == pending_action.gp_id).delete()
+        db.query(Task).filter(Task.id == tid, Task.gp_id == pending_action.gp_id).delete()
     elif atype == "add_note":
-        db.query(AssistantNote).filter(AssistantNote.id == int(entity_id)).delete()
+        db.query(AssistantNote).filter(AssistantNote.id == int(entity_id), AssistantNote.gp_id == pending_action.gp_id).delete()
     else:
         raise DomainValidationError(f"Unsupported action_type '{atype}' for undo.")
 
@@ -722,6 +753,7 @@ def undo_ai_action(
 
     audit_entry = log_audit_event(
         db=db,
+        gp_id=pending_action.gp_id,
         action="AI_ACTION_UNDONE",
         entity_type=pending_action.applied_entity_type or atype,
         entity_id=str(entity_id),

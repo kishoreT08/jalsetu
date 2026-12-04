@@ -8,7 +8,7 @@ import {
 
 export default function ScorecardBanner({ scoreData, onOpenWeights, onOpenReport, onOpenDataEntry, onOpenEvidence, onOpenOfficialReports }) {
   const { t } = useTranslation();
-  const { isOfficerOrAdmin, canEnterData, canUploadEvidence } = useAuth();
+  const { isOfficerOrAdmin, canEnterData, canUploadEvidence, activeGp } = useAuth();
 
   if (!scoreData) return null;
 
@@ -37,7 +37,10 @@ export default function ScorecardBanner({ scoreData, onOpenWeights, onOpenReport
         <div className="lg:col-span-7 space-y-4">
           <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-xs font-semibold text-sky-200">
             <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-            <span>Karasangal Gram Panchayat • Kundrathur Block</span>
+            <span>
+              {activeGp?.name || 'Karasangal Gram Panchayat'} • {activeGp?.block_name || 'Kundrathur'} Block
+              {activeGp?.lgd_code ? ` (LGD ${activeGp.lgd_code})` : ''}
+            </span>
           </div>
 
           <div>

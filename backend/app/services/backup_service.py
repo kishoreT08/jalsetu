@@ -26,7 +26,8 @@ from sqlalchemy import text, inspect
 from app.core.config import settings
 from app.core.database import engine, Base, SessionLocal
 from app.models.models import (
-    GramPanchayat, User, WaterSource, WaterBody, Household, Indicator,
+    State, District, Block, GramPanchayat, User, UserGPAccess, StoredFile,
+    WaterSource, WaterBody, Household, Indicator,
     IndicatorDataPoint, IndicatorStatusLog, Task, Evidence, Bill, Payment,
     Meeting, MeetingDecision, Complaint, FtkTest, SupplyCheck, AuditLog,
     WaterTariffConfig, HouseholdWaterBill, HouseholdWaterPayment,
@@ -45,8 +46,13 @@ BACKUP_ROOT_DIR = (
 
 # Ordered tables for proper FK restore order (parents first on insert, reverse on wipe)
 ORDERED_MODELS = [
+    State,
+    District,
+    Block,
     GramPanchayat,
     User,
+    UserGPAccess,
+    StoredFile,
     WaterSource,
     WaterBody,
     FeederChannel,

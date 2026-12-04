@@ -161,10 +161,13 @@ def get_ai_provider() -> AIProvider:
     return AnthropicProvider()
 
 
-def build_system_prompt(user_role: str) -> str:
-    """Constructs strict system instructions for JalSetu governance safety."""
+def build_system_prompt(user_role: str, gp: Optional[Any] = None) -> str:
+    """Constructs strict system instructions scoped to the active Gram Panchayat."""
+    gp_name = getattr(gp, "name", None) or "Gram Panchayat"
+    lgd_code = getattr(gp, "lgd_code", None) or ""
+    gp_label = f"{gp_name} (LGD: {lgd_code})" if lgd_code else gp_name
     return (
-        "You are JalSetu AI Assistant for Karasangal Gram Panchayat (PAI Theme 4: Water Sufficient Village).\n"
+        f"You are JalSetu AI Assistant for {gp_label} (PAI Theme 4: Water Sufficient Village).\n"
         f"The authenticated user's server-verified role is: '{user_role}'.\n\n"
         "STRICT RULES:\n"
         "1. Use ONLY data returned by JalSetu tools. NEVER invent figures, scores, capacities, or dates.\n"
@@ -221,11 +224,13 @@ def build_rule_based_fallback(
     current_user: User,
     unavailable_reason: Optional[str] = None,
     preferred_language: Optional[str] = None,
+    gp_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Deterministic data-backed answer used whenever the external AI service is unavailable,
     times out, or is unconfigured. Never fabricates numbers and replies in the user's language.
     """
+    active_gp_id = gp_id or getattr(current_user, "gp_id", None) or 1
     lang = detect_language_hint(user_message, preferred_language=preferred_language)
     low = user_message.lower()
     tools_used: List[str] = []
@@ -249,10 +254,10 @@ def build_rule_based_fallback(
     if ind_match:
         ind_num = next(g for g in ind_match.groups() if g is not None)
         ind_code = f"IND_{int(ind_num):02d}"
-        ind_data = tool_get_indicator(db, ind_num)
+        ind_data = tool_get_indicator(db, ind_num, gp_id=active_gp_id)
         tools_used.append("get_indicator")
         if "error" not in ind_data:
-            advice = build_indicator_advice(db, ind_code)
+            advice = build_indicator_advice(db, ind_code, gp_id=active_gp_id)
             tools_used.append("build_indicator_advice")
             data_used.extend(advice.get("data_used", [f"{ind_data['code']}: {ind_data['calculated_percentage']}%"]))
             tier = advice["gap_tier"]
@@ -291,8 +296,8 @@ def build_rule_based_fallback(
         "fix first", "priority", "gap", "low", "improve", "critical",
         "முதலில்", "சரி செய்ய", "குறை", "सबसे पहले", "कम", "सुधार", "priorit",
     ]):
-        gaps = tool_list_priority_gaps(db)
-        sc = tool_get_scorecard(db)
+        gaps = tool_list_priority_gaps(db, gp_id=active_gp_id)
+        sc = tool_get_scorecard(db, gp_id=active_gp_id)
         tools_used.extend(["list_priority_gaps", "get_scorecard"])
         crit = gaps["priority_a_critical"]
         imp = gaps["priority_b_improvement"]
@@ -346,7 +351,7 @@ def build_rule_based_fallback(
 
     # 3. 90-day implementation plan
     if any(k in low for k in ["90-day", "90 day", "roadmap", "implementation plan", "make a 90"]):
-        plan = build_90_day_implementation_plan(db)
+        plan = build_90_day_implementation_plan(db, gp_id=active_gp_id)
         tools_used.append("build_90_day_implementation_plan")
         milestones = plan.get("milestones", [])
         p_actions = [
@@ -378,7 +383,7 @@ def build_rule_based_fallback(
 
     # 4. Rainwater harvesting planner ("Suggest rainwater harvesting for our buildings")
     if any(k in low for k in ["rainwater", "rwh", "harvest", "building", "rainfall", "மழை", "वर्षा", "mazhai"]):
-        rwh = build_rwh_plan(db)
+        rwh = build_rwh_plan(db, gp_id=active_gp_id)
         tools_used.extend(["build_rwh_plan", "get_rainfall_config"])
         ranked = rwh.get("ranked_buildings", [])
         total_harvest = sum(b.get("harvestable_litres_per_year", 0.0) for b in ranked)
@@ -424,7 +429,7 @@ def build_rule_based_fallback(
 
     # 5. Water budget generator ("Prepare a water budget")
     if any(k in low for k in ["water budget", "budget", "ind_09", "பட்ஜெட்", "बजट"]):
-        wb = build_water_budget_report(db)
+        wb = build_water_budget_report(db, gp_id=active_gp_id)
         tools_used.append("build_water_budget_report")
         params = wb.get("parameters", {})
         norm = wb["scenarios"]["normal"]
@@ -467,7 +472,7 @@ def build_rule_based_fallback(
         })
 
     if any(k in low for k in ["household", "tap", "ward", "house", "வீடு", "परिवार", "veedu"]):
-        hh = tool_get_households_summary(db)
+        hh = tool_get_households_summary(db, gp_id=active_gp_id)
         tools_used.append("get_households_summary")
         data_used.append(
             f"Households sampled: {hh['total_households_sampled']}, Functional taps: {hh['functional_tap_count']}, "
@@ -490,7 +495,7 @@ def build_rule_based_fallback(
             )
 
     if any(k in low for k in ["task", "work", "pending", "பணி", "कार्य"]):
-        tasks = tool_get_open_tasks(db)
+        tasks = tool_get_open_tasks(db, gp_id=active_gp_id)
         tools_used.append("get_open_tasks")
         data_used.append(f"Open tasks: {tasks['open_count']}")
         body_lines.append(f"Open Tasks: {tasks['open_count']}")
@@ -498,13 +503,13 @@ def build_rule_based_fallback(
             body_lines.append(f"• [{t['indicator_code']}] {t['title']} ({t['status']}, Due: {t['due_date']})")
 
     if any(k in low for k in ["sabha", "decision", "meeting", "கிராம", "ग्राम सभा"]):
-        dec = tool_get_gram_sabha_decisions(db)
+        dec = tool_get_gram_sabha_decisions(db, gp_id=active_gp_id)
         tools_used.append("get_gram_sabha_decisions")
         data_used.append(f"Gram Sabha decisions: {dec['decisions_count']}")
         body_lines.append(f"Tracked Gram Sabha Decisions: {dec['decisions_count']}")
 
     if any(k in low for k in ["asset", "pond", "eri", "tank", "borewell", "ஏரி", "तालाब", "kulam"]):
-        assets = tool_get_water_assets(db)
+        assets = tool_get_water_assets(db, gp_id=active_gp_id)
         tools_used.append("get_water_assets")
         data_used.append(
             f"Drinking sources: {len(assets['water_sources'])}, Water bodies: {len(assets['water_bodies'])}"
@@ -515,7 +520,7 @@ def build_rule_based_fallback(
 
     # Always include scorecard summary if nothing matched or score explicitly asked
     if not body_lines or any(k in low for k in ["score", "summary", "overview", "pai", "மதிப்பெண்", "स्कोर"]):
-        sc = tool_get_scorecard(db)
+        sc = tool_get_scorecard(db, gp_id=active_gp_id)
         if "get_scorecard" not in tools_used:
             tools_used.append("get_scorecard")
         data_used.append(

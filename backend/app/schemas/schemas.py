@@ -16,34 +16,12 @@ class UserCreate(BaseModel):
     role: str = "resident"
     ward_no: Optional[int] = None
 
-class UserResponse(BaseModel):
-    id: int
-    gp_id: Optional[int] = 1
-    username: str
-    email: str
-    full_name: str
-    phone: Optional[str] = None
-    role: str
-    ward_no: Optional[int] = None
-    is_active: bool
-
-    class Config:
-        from_attributes = True
-
-class Token(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-    user: UserResponse
-
-class TokenData(BaseModel):
-    sub: Optional[str] = None
-    role: Optional[str] = None
-
-# ----------------- Gram Panchayat Schemas -----------------
 class GramPanchayatResponse(BaseModel):
     id: int
+    block_id: Optional[int] = None
     name: str
-    lgd_code: Optional[str] = "224150"
+    lgd_code: Optional[str] = None
+    gp_code: Optional[str] = None
     block_name: str
     district_name: str
     state_name: str
@@ -53,9 +31,41 @@ class GramPanchayatResponse(BaseModel):
     total_wards: int
     latitude: float
     longitude: float
+    languages: Optional[List[str]] = ["en", "ta", "hi"]
+    status: str = "approved"
+    created_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True
+
+
+class UserResponse(BaseModel):
+    id: int
+    gp_id: Optional[int] = None
+    username: str
+    email: str
+    full_name: str
+    phone: Optional[str] = None
+    role: str
+    ward_no: Optional[int] = None
+    is_active: bool
+    active_gp: Optional[GramPanchayatResponse] = None
+    allowed_gps: List[GramPanchayatResponse] = []
+
+    class Config:
+        from_attributes = True
+
+class Token(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserResponse
+    active_gp: Optional[GramPanchayatResponse] = None
+    allowed_gps: List[GramPanchayatResponse] = []
+
+class TokenData(BaseModel):
+    sub: Optional[str] = None
+    role: Optional[str] = None
+    gp_id: Optional[int] = None
 
 # ----------------- Indicator Schemas (With EN, TA, HI names) -----------------
 class IndicatorResponse(BaseModel):
@@ -165,7 +175,7 @@ class HouseholdResponse(BaseModel):
         from_attributes = True
 
 class HouseholdCreate(BaseModel):
-    house_id: str
+    house_id: Optional[str] = None
     resident_name: str
     ward_no: int
     has_tap_connection: bool = True

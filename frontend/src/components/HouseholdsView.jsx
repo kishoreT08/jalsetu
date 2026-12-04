@@ -11,7 +11,9 @@ import { API_BASE } from '../config';
 
 export default function HouseholdsView() {
   const { t } = useTranslation();
-  const { user, isOfficerOrAdmin, token } = useAuth();
+  const { user, isOfficerOrAdmin, token, activeGp } = useAuth();
+  const totalWards = activeGp?.total_wards || 6;
+  const wardList = Array.from({ length: totalWards }, (_, idx) => idx + 1);
   const [households, setHouseholds] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -174,8 +176,8 @@ export default function HouseholdsView() {
               onChange={(e) => setSelectedWard(e.target.value)}
               className="text-xs font-bold px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200"
             >
-              <option value="all">All Wards (1 to 6)</option>
-              {[1, 2, 3, 4, 5, 6].map(w => (
+              <option value="all">All Wards (1 to {totalWards})</option>
+              {wardList.map(w => (
                 <option key={w} value={w}>Ward {w}</option>
               ))}
             </select>

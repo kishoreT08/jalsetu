@@ -2,9 +2,13 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.models.models import Household, User, UserRole
+from app.models.models import Household, User, UserRole, WaterSource
 from app.schemas.schemas import HouseholdResponse, HouseholdCreate
 from app.api.deps import get_current_user_optional, require_roles
+from app.core.tenant import (
+    TenantContext, get_tenant_context, require_authenticated_tenant,
+    scoped_query, get_scoped_or_404, resolve_household_in_gp, generate_house_id
+)
 from app.services.audit_service import log_audit_event
 
 router = APIRouter()
@@ -25,19 +29,23 @@ def get_households(
     ward_no: Optional[int] = Query(None, description="Filter by Ward number"),
     search: Optional[str] = Query(None, description="Search by House ID"),
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
     current_user: Optional[User] = Depends(get_current_user_optional)
 ):
     """
-    Public directory of households.
+    Directory of households scoped strictly to the active Gram Panchayat.
     TRANSPARENCY & PRIVACY PRINCIPLE:
     - Resident & Public view: House IDs shown, resident names strictly masked.
     - Panchayat Officers & Admins: Full resident names visible for administrative verification.
     """
-    query = db.query(Household)
+    query = scoped_query(db, Household, tenant.gp_id)
     if ward_no:
         query = query.filter(Household.ward_no == ward_no)
     if search:
-        query = query.filter(Household.house_id.ilike(f"%{search}%"))
+        query = query.filter(
+            (Household.house_id.ilike(f"%{search}%")) |
+            (Household.legacy_house_id.ilike(f"%{search}%"))
+        )
 
     households = query.order_by(Household.ward_no, Household.house_id).all()
     
@@ -70,9 +78,10 @@ def get_households(
 def get_household_by_id(
     house_id: str,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
     current_user: Optional[User] = Depends(get_current_user_optional)
 ):
-    h = db.query(Household).filter(Household.house_id == house_id).first()
+    h = resolve_household_in_gp(db, tenant.gp_id, house_id)
     if not h:
         raise HTTPException(status_code=404, detail=f"Household with ID {house_id} not found")
     
@@ -102,22 +111,41 @@ def get_household_by_id(
 def create_household(
     payload: HouseholdCreate,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
     current_user: User = Depends(require_roles([UserRole.PANCHAYAT_OFFICER.value, UserRole.ADMIN.value]))
 ):
-    existing = db.query(Household).filter(Household.house_id == payload.house_id).first()
+    if payload.ward_no < 1 or payload.ward_no > tenant.total_wards:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Ward number must be between 1 and {tenant.total_wards} for {tenant.gp_name}"
+        )
+
+    if payload.water_source_id is not None:
+        get_scoped_or_404(db, WaterSource, payload.water_source_id, tenant.gp_id, label="WaterSource")
+
+    house_id_val = (payload.house_id or "").strip().upper()
+    if not house_id_val:
+        ward_count = scoped_query(db, Household, tenant.gp_id).filter(Household.ward_no == payload.ward_no).count()
+        house_id_val = generate_house_id(tenant.gp_code, payload.ward_no, ward_count + 1)
+        while resolve_household_in_gp(db, tenant.gp_id, house_id_val):
+            ward_count += 1
+            house_id_val = generate_house_id(tenant.gp_code, payload.ward_no, ward_count + 1)
+
+    existing = resolve_household_in_gp(db, tenant.gp_id, house_id_val)
     if existing:
-        raise HTTPException(status_code=400, detail="Household ID already exists")
+        raise HTTPException(status_code=400, detail="Household ID already exists in this Gram Panchayat")
 
     new_h = Household(
-        house_id=payload.house_id,
+        gp_id=tenant.gp_id,
+        house_id=house_id_val,
         resident_name=payload.resident_name,
         ward_no=payload.ward_no,
         has_tap_connection=payload.has_tap_connection,
         tap_functional=payload.tap_functional,
         water_source_id=payload.water_source_id,
         daily_supply_hours=payload.daily_supply_hours,
-        latitude=payload.latitude,
-        longitude=payload.longitude
+        latitude=payload.latitude if payload.latitude is not None else tenant.latitude,
+        longitude=payload.longitude if payload.longitude is not None else tenant.longitude
     )
     db.add(new_h)
     db.commit()
@@ -125,6 +153,7 @@ def create_household(
 
     log_audit_event(
         db=db,
+        gp_id=tenant.gp_id,
         action="CREATE_HOUSEHOLD",
         entity_type="Household",
         entity_id=new_h.house_id,

@@ -1,12 +1,17 @@
 import os
+import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.models.models import Evidence, Indicator, User, UserRole, Task
+from app.models.models import Evidence, Indicator, User, UserRole, Task, StoredFile
 from app.schemas.schemas import EvidenceCreate, EvidenceResponse
 from app.api.deps import get_current_user_optional, require_roles
+from app.core.tenant import (
+    TenantContext, get_tenant_context, require_authenticated_tenant,
+    scoped_query, get_scoped_or_404
+)
 from app.services.audit_service import log_audit_event
 
 router = APIRouter()
@@ -42,10 +47,11 @@ def evidence_to_response(e: Evidence, db: Session) -> EvidenceResponse:
 def get_all_evidence(
     indicator_code: Optional[str] = Query(None, description="Filter by indicator code, e.g. IND_03"),
     indicator_id: Optional[int] = Query(None, description="Filter by indicator ID"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
-    """List all geotagged evidence items linked to indicators."""
-    query = db.query(Evidence)
+    """List all geotagged evidence items linked to indicators strictly within active GP."""
+    query = scoped_query(db, Evidence, tenant.gp_id)
     
     if indicator_code:
         ind = db.query(Indicator).filter(Indicator.code == indicator_code).first()
@@ -59,17 +65,47 @@ def get_all_evidence(
     items = query.order_by(Evidence.created_at.desc()).all()
     return [evidence_to_response(e, db) for e in items]
 
+
+@router.get("/files/{file_key}")
+def get_tenant_file_metadata(
+    file_key: str,
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Tenant-protected file metadata/URL lookup; blocks cross-tenant file URL guessing."""
+    sf = scoped_query(db, StoredFile, tenant.gp_id).filter(
+        (StoredFile.file_key == file_key) | (StoredFile.file_url.ilike(f"%{file_key}%"))
+    ).first()
+    if not sf:
+        raise HTTPException(status_code=404, detail="File not found in active Gram Panchayat.")
+    return {
+        "file_key": sf.file_key,
+        "gp_id": sf.gp_id,
+        "file_url": sf.file_url,
+        "content_type": sf.content_type,
+        "size_bytes": sf.size_bytes,
+    }
+
+
+@router.get("/{evidence_id}", response_model=EvidenceResponse)
+def get_single_evidence(
+    evidence_id: int,
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Fetch single evidence record strictly within active GP."""
+    ev = get_scoped_or_404(db, Evidence, evidence_id, tenant.gp_id, label="Evidence")
+    return evidence_to_response(ev, db)
+
 @router.post("", response_model=EvidenceResponse)
 def upload_evidence(
     payload: EvidenceCreate,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
     current_user: User = Depends(require_roles(["field_worker", "panchayat_officer", "admin"]))
 ):
     """
-    Upload geotagged photo or document evidence linked to a PAI Theme 4 indicator.
-    Accepts GPS latitude, longitude, and timestamps.
-    Allowed for Field Workers, Panchayat Officers, and Admins.
-    Forbidden for Residents.
+    Upload geotagged photo or document evidence linked to a PAI Theme 4 indicator (tenant-scoped).
     """
     indicator_id = payload.indicator_id
     if not indicator_id and payload.indicator_code:
@@ -80,15 +116,18 @@ def upload_evidence(
     if not indicator_id:
         raise HTTPException(status_code=400, detail="Valid indicator_id or indicator_code is required")
 
-    # If file_url not provided, generate a simulated upload URL
-    file_url = payload.file_url or f"/evidence/karasangal_{datetime.now().strftime('%Y%m%d%H%M%S')}_{payload.evidence_type}.jpg"
+    if payload.task_id is not None:
+        get_scoped_or_404(db, Task, payload.task_id, tenant.gp_id, label="Task")
+
+    gp_prefix = (tenant.gp_code or "gp").lower()
+    file_key = f"{gp_prefix}_{datetime.now().strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    file_url = payload.file_url or f"/evidence/{file_key}_{payload.evidence_type}.jpg"
     
-    # Coordinates default to Karasangal GP if missing
-    lat = payload.latitude if payload.latitude is not None else 12.9157
-    lon = payload.longitude if payload.longitude is not None else 80.0463
+    lat = payload.latitude if payload.latitude is not None else tenant.latitude
+    lon = payload.longitude if payload.longitude is not None else tenant.longitude
 
     new_evidence = Evidence(
-        gp_id=1,
+        gp_id=tenant.gp_id,
         indicator_id=indicator_id,
         task_id=payload.task_id,
         uploaded_by_id=current_user.id,
@@ -104,11 +143,25 @@ def upload_evidence(
     )
 
     db.add(new_evidence)
+    db.flush()
+
+    db.add(StoredFile(
+        gp_id=tenant.gp_id,
+        file_key=file_key,
+        file_url=file_url,
+        storage_path=f"backend/static/evidence/{tenant.gp_code}/{file_key}",
+        content_type="image/jpeg",
+        size_bytes=(payload.file_size_kb or 640) * 1024,
+        entity_type="Evidence",
+        entity_id=str(new_evidence.id),
+        uploaded_by_id=current_user.id,
+    ))
     db.commit()
     db.refresh(new_evidence)
 
     log_audit_event(
         db=db,
+        gp_id=tenant.gp_id,
         action="UPLOAD_EVIDENCE",
         entity_type="Evidence",
         entity_id=str(new_evidence.id),
@@ -129,18 +182,18 @@ def upload_evidence(
 def verify_evidence(
     evidence_id: int,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
     current_user: User = Depends(require_roles(["panchayat_officer", "admin"]))
 ):
-    """Panchayat Officer and Admin verification of submitted evidence."""
-    evidence = db.query(Evidence).filter(Evidence.id == evidence_id).first()
-    if not evidence:
-        raise HTTPException(status_code=404, detail="Evidence item not found")
+    """Panchayat Officer and Admin verification of submitted evidence within active GP."""
+    evidence = get_scoped_or_404(db, Evidence, evidence_id, tenant.gp_id, label="Evidence")
 
     evidence.verified_by_id = current_user.id
     evidence.verified_at = datetime.now(timezone.utc)
 
     log_audit_event(
         db=db,
+        gp_id=tenant.gp_id,
         action="VERIFY_EVIDENCE",
         entity_type="Evidence",
         entity_id=str(evidence.id),

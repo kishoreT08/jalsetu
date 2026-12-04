@@ -2,7 +2,7 @@ from datetime import datetime, timezone, time, date
 import enum
 from sqlalchemy import (
     Column, Integer, String, Float, Boolean, DateTime, Date, Time,
-    ForeignKey, Text, JSON
+    ForeignKey, Text, JSON, UniqueConstraint
 )
 from sqlalchemy.orm import relationship
 from app.core.database import Base
@@ -11,28 +11,77 @@ def utcnow():
     return datetime.now(timezone.utc)
 
 # ----------------------------------------------------
-# 1. Gram Panchayat
+# 0. Administrative Hierarchy: States -> Districts -> Blocks
+# ----------------------------------------------------
+class State(Base):
+    __tablename__ = "states"
+
+    id = Column(Integer, primary_key=True, index=True)
+    lgd_code = Column(String(30), unique=True, index=True, nullable=False)
+    name = Column(String(120), nullable=False)
+    status = Column(String(20), nullable=False, default="active")  # active, inactive
+    created_at = Column(DateTime, default=utcnow)
+
+    districts = relationship("District", back_populates="state")
+
+
+class District(Base):
+    __tablename__ = "districts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    state_id = Column(Integer, ForeignKey("states.id"), nullable=False, index=True)
+    lgd_code = Column(String(30), unique=True, index=True, nullable=False)
+    name = Column(String(120), nullable=False)
+    status = Column(String(20), nullable=False, default="active")
+    created_at = Column(DateTime, default=utcnow)
+
+    state = relationship("State", back_populates="districts")
+    blocks = relationship("Block", back_populates="district")
+
+
+class Block(Base):
+    __tablename__ = "blocks"
+
+    id = Column(Integer, primary_key=True, index=True)
+    district_id = Column(Integer, ForeignKey("districts.id"), nullable=False, index=True)
+    lgd_code = Column(String(30), unique=True, index=True, nullable=False)
+    name = Column(String(120), nullable=False)
+    status = Column(String(20), nullable=False, default="active")
+    created_at = Column(DateTime, default=utcnow)
+
+    district = relationship("District", back_populates="blocks")
+    gram_panchayats = relationship("GramPanchayat", back_populates="block")
+
+
+# ----------------------------------------------------
+# 1. Gram Panchayat (Tenant Root)
 # ----------------------------------------------------
 class GramPanchayat(Base):
     __tablename__ = "gram_panchayats"
 
     id = Column(Integer, primary_key=True, index=True)
+    block_id = Column(Integer, ForeignKey("blocks.id"), nullable=True, index=True)
     name = Column(String(120), nullable=False)
-    lgd_code = Column(String(30), nullable=True, default="224150")
-    block_name = Column(String(100), nullable=False, default="Kundrathur")
-    district_name = Column(String(100), nullable=False, default="Kancheepuram")
-    state_name = Column(String(100), nullable=False, default="Tamil Nadu")
-    pincode = Column(String(10), nullable=False, default="601301")
-    total_population = Column(Integer, default=4200)
-    total_households = Column(Integer, default=950)
+    lgd_code = Column(String(30), unique=True, index=True, nullable=False)
+    gp_code = Column(String(12), unique=True, index=True, nullable=False)  # Short prefix e.g. KAR, ADP
+    block_name = Column(String(100), nullable=False, default="")
+    district_name = Column(String(100), nullable=False, default="")
+    state_name = Column(String(100), nullable=False, default="")
+    pincode = Column(String(10), nullable=False, default="000000")
+    total_population = Column(Integer, default=0)
+    total_households = Column(Integer, default=0)
     total_wards = Column(Integer, default=6)
     latitude = Column(Float, default=12.9157)
     longitude = Column(Float, default=80.0463)
+    languages = Column(JSON, nullable=False, default=lambda: ["en", "ta", "hi"])
+    status = Column(String(20), nullable=False, default="approved", index=True)  # pending, approved, suspended
     created_at = Column(DateTime, default=utcnow)
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
     # Relationships
+    block = relationship("Block", back_populates="gram_panchayats")
     users = relationship("User", back_populates="gram_panchayat")
+    user_access = relationship("UserGPAccess", back_populates="gram_panchayat", cascade="all, delete-orphan")
     households = relationship("Household", back_populates="gram_panchayat")
     water_sources = relationship("WaterSource", back_populates="gram_panchayat")
     water_bodies = relationship("WaterBody", back_populates="gram_panchayat")
@@ -41,8 +90,9 @@ class GramPanchayat(Base):
     meetings = relationship("Meeting", back_populates="gram_panchayat")
     complaints = relationship("Complaint", back_populates="gram_panchayat")
 
+
 # ----------------------------------------------------
-# 2. Users (Role Based Access Control)
+# 2. Users (Role Based Access Control + Multi-GP Access)
 # ----------------------------------------------------
 class UserRole(str, enum.Enum):
     RESIDENT = "resident"
@@ -54,7 +104,7 @@ class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=True, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=True, index=True, default=1)
     username = Column(String(60), unique=True, index=True, nullable=False)
     email = Column(String(120), unique=True, index=True, nullable=False)
     hashed_password = Column(String(255), nullable=False)
@@ -67,16 +117,34 @@ class User(Base):
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
     gram_panchayat = relationship("GramPanchayat", back_populates="users")
+    gp_access = relationship("UserGPAccess", back_populates="user", cascade="all, delete-orphan")
+
+
+class UserGPAccess(Base):
+    __tablename__ = "user_gp_access"
+    __table_args__ = (UniqueConstraint("user_id", "gp_id", name="uq_user_gp_access"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True)
+    role_override = Column(String(30), nullable=True)
+    is_default = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=utcnow)
+
+    user = relationship("User", back_populates="gp_access")
+    gram_panchayat = relationship("GramPanchayat", back_populates="user_access")
+
 
 # ----------------------------------------------------
 # 3. Water Sources (Overhead tanks, borewells, RO plants)
 # ----------------------------------------------------
 class WaterSource(Base):
     __tablename__ = "water_sources"
+    __table_args__ = (UniqueConstraint("gp_id", "source_code", name="uq_water_source_gp_code"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
-    source_code = Column(String(50), unique=True, index=True, nullable=False) # e.g. SRC-OHT-01
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
+    source_code = Column(String(50), index=True, nullable=False) # e.g. SRC-OHT-01 or ADP-OHT-01
     name = Column(String(150), nullable=False)
     source_type = Column(String(40), nullable=False) # overhead_tank, borewell, open_well, ro_plant, piped_network
     ward_no = Column(Integer, nullable=False)
@@ -100,10 +168,11 @@ class WaterSource(Base):
 # ----------------------------------------------------
 class WaterBody(Base):
     __tablename__ = "water_bodies"
+    __table_args__ = (UniqueConstraint("gp_id", "body_code", name="uq_water_body_gp_code"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
-    body_code = Column(String(50), unique=True, index=True, nullable=False) # e.g. WB-ERI-01
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
+    body_code = Column(String(50), index=True, nullable=False) # e.g. WB-ERI-01
     name = Column(String(150), nullable=False)
     body_type = Column(String(40), nullable=False) # eri_lake, kulam_pond, oorani, temple_tank, check_dam
     area_hectares = Column(Float, nullable=True)
@@ -123,11 +192,13 @@ class WaterBody(Base):
 # ----------------------------------------------------
 class Household(Base):
     __tablename__ = "households"
+    __table_args__ = (UniqueConstraint("gp_id", "house_id", name="uq_household_gp_house_id"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     water_source_id = Column(Integer, ForeignKey("water_sources.id"), nullable=True)
-    house_id = Column(String(50), unique=True, index=True, nullable=False) # e.g. KAR-W01-H001
+    house_id = Column(String(50), index=True, nullable=False) # e.g. KAR-W01-H001 or {GPCODE}-W01-H001
+    legacy_house_id = Column(String(50), index=True, nullable=True)
     resident_name = Column(String(120), nullable=False) # masked in public/resident responses
     ward_no = Column(Integer, nullable=False, index=True)
     has_tap_connection = Column(Boolean, default=True)
@@ -178,7 +249,7 @@ class IndicatorDataPoint(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     indicator_id = Column(Integer, ForeignKey("indicators.id"), nullable=False)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     recorded_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     period_year = Column(Integer, default=2024)
     period_month = Column(Integer, default=11)
@@ -203,7 +274,7 @@ class IndicatorStatusLog(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     indicator_id = Column(Integer, ForeignKey("indicators.id"), nullable=False)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     changed_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     old_status = Column(String(30), nullable=True)
     new_status = Column(String(30), nullable=False)
@@ -222,7 +293,7 @@ class Task(Base):
     __tablename__ = "tasks"
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     indicator_id = Column(Integer, ForeignKey("indicators.id"), nullable=True)
     assigned_to_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
@@ -257,7 +328,7 @@ class Evidence(Base):
     __tablename__ = "evidence"
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     indicator_id = Column(Integer, ForeignKey("indicators.id"), nullable=True)
     task_id = Column(Integer, ForeignKey("tasks.id"), nullable=True)
     uploaded_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
@@ -281,12 +352,13 @@ class Evidence(Base):
 # ----------------------------------------------------
 class Bill(Base):
     __tablename__ = "bills"
+    __table_args__ = (UniqueConstraint("gp_id", "bill_number", name="uq_bill_gp_number"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     task_id = Column(Integer, ForeignKey("tasks.id"), nullable=True)
     approved_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
-    bill_number = Column(String(60), unique=True, index=True, nullable=False)
+    bill_number = Column(String(60), index=True, nullable=False)
     vendor_name = Column(String(150), nullable=False)
     scheme_name = Column(String(50), nullable=False) # mgnregs, fifteenth_finance_commission, jjm, sbm_g, own_revenue
     category = Column(String(100), nullable=False)
@@ -304,10 +376,12 @@ class Bill(Base):
 # ----------------------------------------------------
 class Payment(Base):
     __tablename__ = "payments"
+    __table_args__ = (UniqueConstraint("gp_id", "payment_reference", name="uq_payment_gp_ref"),)
 
     id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     bill_id = Column(Integer, ForeignKey("bills.id"), nullable=False)
-    payment_reference = Column(String(100), unique=True, index=True, nullable=False)
+    payment_reference = Column(String(100), index=True, nullable=False)
     payment_mode = Column(String(40), default="pfms") # pfms, bank_transfer, cheque, treasury_voucher
     amount_paid = Column(Float, nullable=False)
     payment_date = Column(Date, nullable=False)
@@ -323,7 +397,7 @@ class Meeting(Base):
     __tablename__ = "meetings"
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     chairperson_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     title = Column(String(200), nullable=True)
     meeting_type = Column(String(40), nullable=False) # gram_sabha, vwsc, ward_sabha, panchayat_council
@@ -345,6 +419,7 @@ class MeetingDecision(Base):
     __tablename__ = "meeting_decisions"
 
     id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     meeting_id = Column(Integer, ForeignKey("meetings.id"), nullable=False)
     indicator_id = Column(Integer, ForeignKey("indicators.id"), nullable=True)
     resolution_number = Column(String(60), nullable=False)
@@ -367,12 +442,13 @@ class MeetingDecision(Base):
 # ----------------------------------------------------
 class Complaint(Base):
     __tablename__ = "complaints"
+    __table_args__ = (UniqueConstraint("gp_id", "ticket_no", name="uq_complaint_gp_ticket"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     household_id = Column(Integer, ForeignKey("households.id"), nullable=True)
     assigned_worker_id = Column(Integer, ForeignKey("users.id"), nullable=True)
-    ticket_no = Column(String(50), unique=True, index=True, nullable=False)
+    ticket_no = Column(String(50), index=True, nullable=False)
     house_id_str = Column(String(50), nullable=False)
     ward_no = Column(Integer, nullable=False)
     citizen_phone = Column(String(20), nullable=False)
@@ -404,6 +480,7 @@ class FtkTest(Base):
     __tablename__ = "ftk_tests"
 
     id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     source_id = Column(Integer, ForeignKey("water_sources.id"), nullable=False)
     tested_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     test_date = Column(DateTime, default=utcnow)
@@ -427,6 +504,7 @@ class SupplyCheck(Base):
     __tablename__ = "supply_checks"
 
     id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     source_id = Column(Integer, ForeignKey("water_sources.id"), nullable=False)
     checked_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     check_date = Column(Date, default=date.today)
@@ -448,6 +526,7 @@ class AuditLog(Base):
     __tablename__ = "audit_log"
 
     id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     action = Column(String(50), nullable=False) # CREATE, UPDATE, DELETE, VERIFY, WEIGHT_CHANGE
     entity_type = Column(String(50), nullable=False)
@@ -468,11 +547,11 @@ class WaterTariffConfig(Base):
     __tablename__ = "water_tariff_config"
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     tariff_name = Column(String(100), default="Standard Domestic Water Charge")
     monthly_rate = Column(Float, default=60.0) # INR / month per household
     commercial_rate = Column(Float, default=150.0)
-    annual_supply_cost = Column(Float, default=540000.0) # Annual O&M / supply cost for Karasangal GP
+    annual_supply_cost = Column(Float, default=540000.0) # Annual GP O&M / supply cost baseline
     due_days = Column(Integer, default=15) # Due within 15 days of bill generation
     is_active = Column(Boolean, default=True)
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
@@ -484,11 +563,12 @@ class WaterTariffConfig(Base):
 # ----------------------------------------------------
 class HouseholdWaterBill(Base):
     __tablename__ = "household_water_bills"
+    __table_args__ = (UniqueConstraint("gp_id", "bill_number", name="uq_hh_bill_gp_number"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     household_id = Column(Integer, ForeignKey("households.id"), nullable=False, index=True)
-    bill_number = Column(String(80), unique=True, index=True, nullable=False)
+    bill_number = Column(String(80), index=True, nullable=False)
     billing_month = Column(Integer, nullable=False) # 1-12
     billing_year = Column(Integer, nullable=False)  # 2024
     bill_date = Column(Date, nullable=False)
@@ -510,12 +590,17 @@ class HouseholdWaterBill(Base):
 # ----------------------------------------------------
 class HouseholdWaterPayment(Base):
     __tablename__ = "household_water_payments"
+    __table_args__ = (
+        UniqueConstraint("gp_id", "payment_reference", name="uq_hh_pay_gp_ref"),
+        UniqueConstraint("gp_id", "receipt_number", name="uq_hh_pay_gp_receipt"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     bill_id = Column(Integer, ForeignKey("household_water_bills.id"), nullable=False, index=True)
     household_id = Column(Integer, ForeignKey("households.id"), nullable=False, index=True)
-    payment_reference = Column(String(100), unique=True, index=True, nullable=False)
-    receipt_number = Column(String(80), unique=True, index=True, nullable=False)
+    payment_reference = Column(String(100), index=True, nullable=False)
+    receipt_number = Column(String(80), index=True, nullable=False)
     payment_mode = Column(String(30), nullable=False, default="cash") # cash, upi
     upi_reference = Column(String(100), nullable=True) # e.g. UPI/432190876123 or GPay/PhonePe ref
     amount_paid = Column(Float, nullable=False)
@@ -535,6 +620,7 @@ class BillingReminderLog(Base):
     __tablename__ = "billing_reminder_logs"
 
     id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     bill_id = Column(Integer, ForeignKey("household_water_bills.id"), nullable=False)
     household_id = Column(Integer, ForeignKey("households.id"), nullable=False)
     channel = Column(String(20), nullable=False, default="sms") # sms, whatsapp
@@ -554,6 +640,7 @@ class TaskNotification(Base):
     __tablename__ = "task_notifications"
 
     id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     task_id = Column(Integer, ForeignKey("tasks.id"), nullable=False)
     recipient_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     notification_type = Column(String(50), nullable=False) # task_assigned, proof_submitted, task_approved, task_rejected
@@ -571,10 +658,11 @@ class TaskNotification(Base):
 # ----------------------------------------------------
 class FeederChannel(Base):
     __tablename__ = "feeder_channels"
+    __table_args__ = (UniqueConstraint("gp_id", "channel_code", name="uq_channel_gp_code"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
-    channel_code = Column(String(50), unique=True, index=True, nullable=False) # e.g. FC-KAR-01
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
+    channel_code = Column(String(50), index=True, nullable=False) # e.g. FC-KAR-01
     name = Column(String(150), nullable=False)
     origin_name = Column(String(120), nullable=True) # e.g. "Upper Adyar Catchment / Vandalur Hills"
     destination_water_body_id = Column(Integer, ForeignKey("water_bodies.id"), nullable=True)
@@ -600,10 +688,11 @@ class FeederChannel(Base):
 # ----------------------------------------------------
 class BlockageReport(Base):
     __tablename__ = "blockage_reports"
+    __table_args__ = (UniqueConstraint("gp_id", "ticket_no", name="uq_blockage_gp_ticket"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
-    ticket_no = Column(String(50), unique=True, index=True, nullable=False) # e.g. BLK-2024-001
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
+    ticket_no = Column(String(50), index=True, nullable=False) # e.g. BLK-2024-001
     reported_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     citizen_name = Column(String(120), default="Resident")
     citizen_phone = Column(String(30), nullable=True)
@@ -654,7 +743,7 @@ class WaterQualityAlert(Base):
     __tablename__ = "water_quality_alerts"
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     source_id = Column(Integer, ForeignKey("water_sources.id"), nullable=False)
     ftk_test_id = Column(Integer, ForeignKey("ftk_tests.id"), nullable=True)
     alert_type = Column(String(50), nullable=False) # coliform_contamination, ph_deviation, turbidity_hazard, chlorination_failure
@@ -683,7 +772,7 @@ class WaterTestingReminder(Base):
     __tablename__ = "water_testing_reminders"
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     source_id = Column(Integer, ForeignKey("water_sources.id"), nullable=False)
     reminder_type = Column(String(50), default="routine_bi_weekly") # routine_bi_weekly, overdue_escalation, post_alert_recheck
     recipient_name = Column(String(120), default="Jal Bandhu / VWSC Member")
@@ -704,7 +793,7 @@ class DailySupplyVerification(Base):
     __tablename__ = "daily_supply_verifications"
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     household_id = Column(Integer, ForeignKey("households.id"), nullable=False)
     house_id_str = Column(String(50), index=True, nullable=False) # e.g. KAR-W01-H001
     ward_no = Column(Integer, index=True, nullable=False)
@@ -728,7 +817,7 @@ class WaterLevelLog(Base):
     __tablename__ = "water_level_logs"
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     asset_type = Column(String(30), nullable=False)  # water_source, water_body
     asset_id = Column(Integer, nullable=False, index=True)
     asset_code = Column(String(50), nullable=False, index=True)
@@ -750,7 +839,7 @@ class RainfallConfig(Base):
     __tablename__ = "rainfall_configs"
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     financial_year = Column(String(20), default="2024-2025")
     normal_annual_rainfall_mm = Column(Float, default=1210.0)
     northeast_monsoon_pct = Column(Float, default=58.0)
@@ -772,7 +861,7 @@ class AssistantNote(Base):
     __tablename__ = "assistant_notes"
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     indicator_code = Column(String(20), nullable=True, index=True)
     asset_code = Column(String(50), nullable=True)
     note_text = Column(Text, nullable=False)
@@ -790,6 +879,7 @@ class AIPendingAction(Base):
     __tablename__ = "ai_pending_actions"
 
     id = Column(String(36), primary_key=True, index=True)  # UUID string
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     user_role = Column(String(40), nullable=False)
     action_type = Column(String(60), nullable=False)
@@ -816,10 +906,11 @@ class AIPendingAction(Base):
 # ----------------------------------------------------
 class PublicBuilding(Base):
     __tablename__ = "public_buildings"
+    __table_args__ = (UniqueConstraint("gp_id", "building_code", name="uq_building_gp_code"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
-    building_code = Column(String(40), unique=True, nullable=False, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
+    building_code = Column(String(40), nullable=False, index=True)
     name = Column(String(150), nullable=False)
     building_type = Column(String(50), nullable=False)  # school, anganwadi, panchayat_office, health_subcenter, community_hall
     ward_no = Column(Integer, nullable=False, default=1)
@@ -839,7 +930,7 @@ class WaterBudgetApproval(Base):
     __tablename__ = "water_budget_approvals"
 
     id = Column(Integer, primary_key=True, index=True)
-    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, default=1)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     financial_year = Column(String(20), nullable=False, default="2024-2025")
     population = Column(Integer, nullable=False)
     lpcd_norm = Column(Float, default=55.0)
@@ -864,6 +955,7 @@ class AIFeedback(Base):
     __tablename__ = "ai_feedback"
 
     id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     user_role = Column(String(40), nullable=False, default="resident")
     language = Column(String(20), nullable=False, default="en")
@@ -874,6 +966,29 @@ class AIFeedback(Base):
     created_at = Column(DateTime, default=utcnow)
 
     user = relationship("User", foreign_keys=[user_id])
+
+
+# ----------------------------------------------------
+# 36. Stored Files & Media Ownership (Tenant-Scoped Files)
+# ----------------------------------------------------
+class StoredFile(Base):
+    __tablename__ = "stored_files"
+
+    id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True)
+    file_key = Column(String(120), unique=True, index=True, nullable=False)
+    file_url = Column(String(255), nullable=False, index=True)
+    storage_path = Column(String(255), nullable=False)
+    content_type = Column(String(80), nullable=False, default="image/jpeg")
+    size_bytes = Column(Integer, nullable=False, default=0)
+    entity_type = Column(String(60), nullable=True)
+    entity_id = Column(String(60), nullable=True)
+    uploaded_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+
+    gram_panchayat = relationship("GramPanchayat")
+    uploaded_by = relationship("User", foreign_keys=[uploaded_by_id])
+
 
 
 

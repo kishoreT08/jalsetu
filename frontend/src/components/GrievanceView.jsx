@@ -13,12 +13,12 @@ import { API_BASE } from '../config';
 
 export default function GrievanceView() {
   const { t, i18n } = useTranslation();
-  const { user, isFieldWorker, isOfficerOrAdmin } = useAuth();
+  const { user, isFieldWorker, isOfficerOrAdmin, activeGp } = useAuth();
   const [grievances, setGrievances] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // Form State
-  const [houseId, setHouseId] = useState(user?.house_id || 'KAR-W01-H001');
+  const [houseId, setHouseId] = useState(user?.house_id || `${activeGp?.gp_code || 'KAR'}-W01-H001`);
   const [wardNo, setWardNo] = useState(user?.ward_no || 1);
   const [phone, setPhone] = useState(user?.phone || '9840123456');
   const [category, setCategory] = useState('water_supply');

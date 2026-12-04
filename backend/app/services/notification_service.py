@@ -14,14 +14,15 @@ def format_water_bill_message(
     amount_due: float,
     due_date: str,
     language: str = "en",
-    channel: str = "sms"
+    channel: str = "sms",
+    gp_name: str = "Gram Panchayat",
 ) -> str:
     """Formats localized water bill payment reminder."""
     if language == "ta":
         # Tamil
         if channel == "whatsapp":
             return (
-                f"🚰 *காரசங்கால் கிராம ஊராட்சி - குடிநீர் கட்டண நினைவூட்டல்*\n\n"
+                f"🚰 *{gp_name} - குடிநீர் கட்டண நினைவூட்டல்*\n\n"
                 f"வணக்கம் *{resident_name}* ({house_id}),\n"
                 f"உங்கள் குடிநீர் கட்டண ரசீது எண்: *{bill_number}*.\n"
                 f"செலுத்த வேண்டிய தொகை: *₹{amount_due:.2f}*.\n"
@@ -29,14 +30,14 @@ def format_water_bill_message(
                 f"கிராம ஊராட்சி அலுவலகத்திலோ அல்லது ஜல்சேது போர்ட்டல் / UPI மூலமாகவோ கட்டணத்தை செலுத்தவும். நன்றி!"
             )
         return (
-            f"காரசங்கால் GP: குடிநீர் கட்டணம் நிலுவை ₹{amount_due:.2f} (ரசீது: {bill_number}). "
+            f"{gp_name}: குடிநீர் கட்டணம் நிலுவை ₹{amount_due:.2f} (ரசீது: {bill_number}). "
             f"கடைசி தேதி {due_date}. ஊராட்சியில் செலுத்தவும்."
         )
     elif language == "hi":
         # Hindi
         if channel == "whatsapp":
             return (
-                f"🚰 *कारसांगल ग्राम पंचायत - जल शुल्क भुगतान सूचना*\n\n"
+                f"🚰 *{gp_name} - जल शुल्क भुगतान सूचना*\n\n"
                 f"नमस्ते *{resident_name}* ({house_id}),\n"
                 f"आपका जल बिल क्रमांक: *{bill_number}*.\n"
                 f"देय राशि: *₹{amount_due:.2f}*.\n"
@@ -44,21 +45,21 @@ def format_water_bill_message(
                 f"कृपया पंचायत कार्यालय या जलसेतु पोर्टल / UPI से भुगतान करें। धन्यवाद!"
             )
         return (
-            f"कारसांगल GP: जल प्रभार बकाया ₹{amount_due:.2f} (बिल: {bill_number}). "
+            f"{gp_name}: जल प्रभार बकाया ₹{amount_due:.2f} (बिल: {bill_number}). "
             f"अंतिम तिथि {due_date}. पंचायत में भुगतान करें।"
         )
     else:
         # English
         if channel == "whatsapp":
             return (
-                f"🚰 *Karasangal Gram Panchayat - Water Charge Due Reminder*\n\n"
+                f"🚰 *{gp_name} - Water Charge Due Reminder*\n\n"
                 f"Dear *{resident_name}* ({house_id}),\n"
                 f"Your water charge bill *{bill_number}* has a pending balance of *₹{amount_due:.2f}*.\n"
                 f"Due Date: *{due_date}*.\n\n"
                 f"Please pay at the Panchayat Office or via JalSetu UPI / QR. Thank you for supporting village water supply!"
             )
         return (
-            f"Karasangal GP: Water charge due ₹{amount_due:.2f} for bill {bill_number}. "
+            f"{gp_name}: Water charge due ₹{amount_due:.2f} for bill {bill_number}. "
             f"Due date {due_date}. Pay at Panchayat office or via UPI."
         )
 
@@ -70,7 +71,8 @@ def dispatch_reminder_stub(
     amount_due: float,
     due_date: str,
     channel: str = "sms",
-    language: str = "en"
+    language: str = "en",
+    gp_name: str = "Gram Panchayat",
 ) -> Dict[str, Any]:
     """
     Stubs the external SMS gateway (e.g. CDAC / NIC SMS Gateway) or WhatsApp Business Cloud API.
@@ -83,7 +85,8 @@ def dispatch_reminder_stub(
         amount_due=amount_due,
         due_date=due_date,
         language=language,
-        channel=channel
+        channel=channel,
+        gp_name=gp_name,
     )
 
     clean_phone = recipient_phone if recipient_phone else "+91-9444012345"

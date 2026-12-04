@@ -4,7 +4,7 @@ from app.core.config import settings
 from app.core.database import Base, engine, SessionLocal
 from app.core.rate_limiter import RateLimitMiddleware
 from app.models.models import Indicator
-from app.api import auth, indicators, households, assets, water_tests, grievances, audit, reports, evidence, billing, meetings, tasks, water_assets, supply_checks, ai, insights
+from app.api import auth, indicators, households, assets, water_tests, grievances, audit, reports, evidence, billing, meetings, tasks, water_assets, supply_checks, ai, insights, gp_public, admin_gps
 
 # Create tables if not existing
 Base.metadata.create_all(bind=engine)
@@ -65,12 +65,14 @@ app.include_router(ai.router, prefix="/api/ai", tags=["AI Assistant"])
 app.include_router(ai.router, prefix=f"{settings.API_V1_STR}/ai", tags=["AI Assistant (v1)"])
 app.include_router(insights.router, prefix="/api/insights", tags=["AI Insights & Planners"])
 app.include_router(insights.router, prefix=f"{settings.API_V1_STR}/insights", tags=["AI Insights & Planners (v1)"])
+app.include_router(gp_public.router, prefix=f"{settings.API_V1_STR}", tags=["Multi-GP Public Routes"])
+app.include_router(admin_gps.router, prefix=f"{settings.API_V1_STR}/admin", tags=["Multi-GP Admin Management"])
 
 @app.get("/")
 def root():
     return {
         "app": "JalSetu",
-        "tagline": "Tracking 10 PAI Theme 4 Indicators for Karasangal Gram Panchayat",
+        "tagline": "Multi-Panchayat PAI Theme 4 Water Sufficiency Platform",
         "status": "healthy",
         "docs": "/docs",
         "version": settings.VERSION

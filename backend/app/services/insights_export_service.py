@@ -28,7 +28,7 @@ def generate_water_budget_excel(report: Dict[str, Any]) -> bytes:
     ws_summary = wb.active
     ws_summary.title = "Scenario Summary"
 
-    gp_name = report.get("panchayat_name", "Karasangal Gram Panchayat")
+    gp_name = report.get("panchayat_name", "Gram Panchayat")
     fy = report.get("financial_year", "2024-2025")
     _style_excel_title(ws_summary, f"Community Water Budget ({fy})", f"{gp_name} • {report.get('label', 'AI suggestion, verify')}", max_col=6)
 
@@ -105,7 +105,7 @@ def generate_water_budget_pdf(report: Dict[str, Any]) -> bytes:
     body_style = ParagraphStyle("WBBody", parent=styles["Normal"], fontSize=8.5, leading=11)
 
     elements = []
-    gp_name = report.get("panchayat_name", "Karasangal Gram Panchayat")
+    gp_name = report.get("panchayat_name", "Gram Panchayat")
     fy = report.get("financial_year", "2024-2025")
     elements.append(Paragraph(f"JalSetu Water Budget Generator (Indicator 9) — {gp_name}", title_style))
     elements.append(Paragraph(f"FY {fy} | {report.get('label', 'AI suggestion, verify')} | Generated: {datetime.now().strftime('%d-%b-%Y')}", sub_style))

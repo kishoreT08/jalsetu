@@ -75,7 +75,7 @@ def test_input_validation_out_of_bounds_coordinates(client):
     }
     res = client.post("/api/v1/grievances", json=out_of_bounds_payload, headers={"X-Test-Bypass-Rate-Limit": "true"})
     assert res.status_code == 400
-    assert "Coordinates outside Karasangal GP" in res.json()["detail"]
+    assert "Coordinates outside valid geographic boundary" in res.json()["detail"]
 
 
 # ==============================================================================

@@ -6,7 +6,7 @@ const resources = {
     translation: {
       appName: "JalSetu",
       tagline: "Water Sufficient Panchayat Governance Portal",
-      pilotGP: "Pilot Village: Karasangal GP, Kundrathur, Kancheepuram, Tamil Nadu",
+      pilotGP: "Multi-Panchayat PAI Theme 4 Water Governance Portal",
       themeTitle: "PAI Theme 4: Water Sufficient Panchayat (LSDG)",
       scoreCard: "Panchayat Advancement Scorecard",
       compositeScore: "Composite PAI Score",
@@ -205,7 +205,7 @@ const resources = {
         chlorinationNeeded: "Needs Chlorination"
       },
       map: {
-        title: "Karasangal Village Water Asset Map",
+        title: "Village Water Asset Map",
         filterAll: "All Assets",
         filterOHT: "Overhead Tanks (OHT)",
         filterPonds: "Lakes & Water Bodies",
@@ -272,7 +272,7 @@ const resources = {
     translation: {
       appName: "ஜல்சேது",
       tagline: "நீர் போதுமான கிராம பஞ்சாயத்து நிர்வாக தளம்",
-      pilotGP: "முன்னோடி கிராமம்: கரசாங்கால் ஊராட்சி, குன்றத்தூர், காஞ்சிபுரம், தமிழ்நாடு",
+      pilotGP: "பன்முக கிராம பஞ்சாயத்து PAI தீம் 4 நீர் நிர்வாக தளம்",
       themeTitle: "PAI தீம் 4: நீர் போதுமான கிராம ஊராட்சி (LSDG)",
       scoreCard: "ஊராட்சி முன்னேற்றக் குறியீட்டு அட்டை",
       compositeScore: "மொத்த PAI மதிப்பெண்",
@@ -538,7 +538,7 @@ const resources = {
     translation: {
       appName: "जलसेतु",
       tagline: "जल पर्याप्त पंचायत सुशासन पोर्टल",
-      pilotGP: "पायलट गांव: ग्राम पंचायत कारसांगल, कुंद्रथुर ब्लॉक, कांचीपुरम, तमिलनाडु",
+      pilotGP: "बहु-पंचायत जल पर्याप्त ग्राम सुशासन पोर्टल",
       themeTitle: "PAI थीम 4: जल पर्याप्त पंचायत (LSDG)",
       scoreCard: "पंचायत प्रगति सूचकांक स्कोरकार्ड",
       compositeScore: "समग्र PAI स्कोर",
@@ -737,7 +737,7 @@ const resources = {
         chlorinationNeeded: "क्लोरीनीकरण आवश्यक"
       },
       map: {
-        title: "कारसांगल ग्राम जल परिसंपत्ति मानचित्र",
+        title: "ग्राम जल परिसंपत्ति मानचित्र",
         filterAll: "सभी जल निकाय",
         filterOHT: "ओवरहेड टैंक (OHT)",
         filterPonds: "तालाब एवं झीलें",

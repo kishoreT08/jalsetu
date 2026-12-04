@@ -280,7 +280,8 @@ export default function AssistantPanel({
   onNavigateTab,
 }) {
   const { i18n } = useTranslation();
-  const { user, isOfficerOrAdmin, canEnterData } = useAuth();
+  const { user, isOfficerOrAdmin, canEnterData, activeGp } = useAuth();
+  const gpDisplayName = activeGp?.name || 'Gram Panchayat';
 
   const [messages, setMessages] = useState(() => {
     try {
@@ -696,7 +697,7 @@ export default function AssistantPanel({
                   </div>
                   <div>
                     <p className="text-sm font-bold text-slate-900 dark:text-white">
-                      Vanakkam / Namaste! Ask me about Karasangal Panchayat water data.
+                      Vanakkam / Namaste! Ask me about {gpDisplayName} water data.
                     </p>
                     <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
                       I can explain indicators, suggest rainwater harvesting, prepare a water budget, and propose verified updates (with your confirmation). Tap a prompt below or speak using the mic:
@@ -934,7 +935,7 @@ export default function AssistantPanel({
             {loading && (
               <div className="p-3 rounded-2xl bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800 text-xs text-slate-700 dark:text-slate-200">
                 <div className="font-bold text-teal-700 dark:text-teal-300 mb-1">
-                  Checking Karasangal JalSetu records...
+                  Checking {gpDisplayName} JalSetu records...
                 </div>
                 {streamingText && <div className="whitespace-pre-wrap">{streamingText}</div>}
               </div>

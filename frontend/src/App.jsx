@@ -28,6 +28,8 @@ import ReportsDownloadModal from './components/ReportsDownloadModal';
 import PrivacyNoticeModal from './components/PrivacyNoticeModal';
 import AIInsightsView from './components/AIInsightsView';
 import AssistantPanel from './components/AssistantPanel';
+import AdminGPModal from './components/AdminGPModal';
+import PublicGPPage from './components/PublicGPPage';
 import { 
   BarChart3, MapPin, Home, Wrench, FileSpreadsheet, 
   AlertCircle, History, Sliders, Volume2, ListFilter, Camera, IndianRupee, Users, ListTodo, Droplets, Sparkles
@@ -37,7 +39,7 @@ import { API_BASE } from './config';
 
 export default function App() {
   const { t } = useTranslation();
-  const { isOfficerOrAdmin, canEnterData, canUploadEvidence } = useAuth();
+  const { isOfficerOrAdmin, canEnterData, canUploadEvidence, activeGp, gpVersion, routeLgdCode } = useAuth();
   
   const [activeTab, setActiveTab] = useState('scorecard');
   const [scoreData, setScoreData] = useState(null);
@@ -50,6 +52,7 @@ export default function App() {
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [reportsDownloadModalOpen, setReportsDownloadModalOpen] = useState(false);
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
+  const [adminGpModalOpen, setAdminGpModalOpen] = useState(false);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [dataEntryModalOpen, setDataEntryModalOpen] = useState(false);
   const [dataEntryMetric, setDataEntryMetric] = useState(null);
@@ -71,7 +74,7 @@ export default function App() {
   const fetchScoreAndMetrics = async () => {
     try {
       setLoading(true);
-      const res = await axios.get(`${API_BASE}/indicators/score?gp_id=1`);
+      const res = await axios.get(`${API_BASE}/indicators/score`);
       setScoreData(res.data);
       setMetrics(res.data.metrics || []);
     } catch (err) {
@@ -83,7 +86,7 @@ export default function App() {
 
   useEffect(() => {
     fetchScoreAndMetrics();
-  }, []);
+  }, [gpVersion]);
 
   const openDataEntry = (metric = null) => {
     setDataEntryMetric(metric);
@@ -129,8 +132,14 @@ export default function App() {
         onOpenLoginModal={() => setLoginModalOpen(true)}
         onOpenReportsModal={() => setReportsDownloadModalOpen(true)}
         onOpenPrivacyModal={() => setPrivacyModalOpen(true)}
+        onOpenAdminGPs={() => setAdminGpModalOpen(true)}
       />
 
+      {routeLgdCode ? (
+        <main id="main-content">
+          <PublicGPPage onOpenLogin={() => setLoginModalOpen(true)} />
+        </main>
+      ) : (
       <main id="main-content" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         
         {/* Banner with Composite PAI Theme 4 Score & Quick Action Buttons */}
@@ -233,34 +242,36 @@ export default function App() {
 
         {activeTab === 'tasks' && (
           <TasksRemedialView 
-            key={`tasks_${dataVersion}`}
+            key={`tasks_${activeGp?.id}_${gpVersion}_${dataVersion}`}
             metrics={metrics}
             initialIndicator={createTaskIndicator}
           />
         )}
 
         {activeTab === 'insights' && (
-          <AIInsightsView key={`insights_${dataVersion}`} onTasksChanged={fetchScoreAndMetrics} />
+          <AIInsightsView key={`insights_${activeGp?.id}_${gpVersion}_${dataVersion}`} onTasksChanged={fetchScoreAndMetrics} />
         )}
 
         {activeTab === 'evidence' && (
           <EvidenceGalleryView 
+            key={`ev_${activeGp?.id}_${gpVersion}`}
             onOpenUpload={() => openEvidenceUpload(null)}
             onEvidenceVerified={fetchScoreAndMetrics}
           />
         )}
 
-        {activeTab === 'map' && <WaterMap key={`map_${dataVersion}`} />}
-        {activeTab === 'households' && <HouseholdsView key={`hh_${dataVersion}`} />}
-        {activeTab === 'supply' && <CoverageGapView key={`cov_${dataVersion}`} />}
-        {activeTab === 'billing' && <BillingDashboardView />}
-        {activeTab === 'meetings' && <PublicDecisionTrackerView />}
-        {activeTab === 'testing' && <WaterTestingView onTestLogged={fetchScoreAndMetrics} />}
-        {activeTab === 'budget' && <WaterBudgetView />}
-        {activeTab === 'grievance' && <GrievanceView />}
-        {activeTab === 'audit' && isOfficerOrAdmin && <AuditLogView key={`audit_${dataVersion}`} />}
+        {activeTab === 'map' && <WaterMap key={`map_${activeGp?.id}_${gpVersion}_${dataVersion}`} />}
+        {activeTab === 'households' && <HouseholdsView key={`hh_${activeGp?.id}_${gpVersion}_${dataVersion}`} />}
+        {activeTab === 'supply' && <CoverageGapView key={`cov_${activeGp?.id}_${gpVersion}_${dataVersion}`} />}
+        {activeTab === 'billing' && <BillingDashboardView key={`bill_${activeGp?.id}_${gpVersion}`} />}
+        {activeTab === 'meetings' && <PublicDecisionTrackerView key={`mtg_${activeGp?.id}_${gpVersion}`} />}
+        {activeTab === 'testing' && <WaterTestingView key={`test_${activeGp?.id}_${gpVersion}`} onTestLogged={fetchScoreAndMetrics} />}
+        {activeTab === 'budget' && <WaterBudgetView key={`bud_${activeGp?.id}_${gpVersion}`} />}
+        {activeTab === 'grievance' && <GrievanceView key={`grv_${activeGp?.id}_${gpVersion}`} />}
+        {activeTab === 'audit' && isOfficerOrAdmin && <AuditLogView key={`audit_${activeGp?.id}_${gpVersion}_${dataVersion}`} />}
 
       </main>
+      )}
 
       {/* Indicator Detail & Verification Modal */}
       {selectedMetric && (
@@ -356,6 +367,14 @@ export default function App() {
         />
       )}
 
+      {/* Multi-GP Admin Management Console */}
+      {adminGpModalOpen && (
+        <AdminGPModal
+          isOpen={adminGpModalOpen}
+          onClose={() => setAdminGpModalOpen(false)}
+        />
+      )}
+
       {/* Remedial Task Creation Modal */}
       {createTaskModalOpen && (
         <CreateTaskModal
@@ -440,7 +459,7 @@ export default function App() {
       <footer className="mt-16 py-8 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 text-center text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4">
           <p>
-            <strong>JalSetu</strong> • Pilot Village: Karasangal Gram Panchayat, Kundrathur block, Kancheepuram, Tamil Nadu.
+            <strong>JalSetu</strong> • {activeGp?.name || 'Karasangal Gram Panchayat'} (LGD {activeGp?.lgd_code || '224150'}), {activeGp?.block_name || 'Kundrathur'} block, {activeGp?.district_name || 'Kancheepuram'}, {activeGp?.state_name || 'Tamil Nadu'}.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-4 text-xs">
             <button

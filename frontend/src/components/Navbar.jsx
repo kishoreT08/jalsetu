@@ -5,16 +5,20 @@ import { useTheme } from '../context/ThemeContext';
 import { speak, stopSpeaking } from '../utils/speech';
 import { 
   Droplets, Volume2, VolumeX, Moon, Sun, UserCheck, ShieldCheck, 
-  Globe, Menu, X, CheckCircle2, ChevronDown, Download, Shield
+  Globe, Menu, X, CheckCircle2, ChevronDown, Download, Shield, Building2
 } from 'lucide-react';
 
-export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpenLoginModal, onOpenReportsModal, onOpenPrivacyModal }) {
+export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpenLoginModal, onOpenReportsModal, onOpenPrivacyModal, onOpenAdminGPs }) {
   const { t, i18n } = useTranslation();
-  const { user, demoUsers, loginAsRole, isOfficerOrAdmin } = useAuth();
+  const { user, demoUsers, loginAsRole, isOfficerOrAdmin, activeGp, allowedGps, publicGps, switchActiveGp } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
   const [roleModalOpen, setRoleModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+
+  const gpChoices = allowedGps.length > 0 ? allowedGps : publicGps;
+  const gpTitle = activeGp?.name || 'Karasangal Gram Panchayat';
+  const gpSubtitle = `${gpTitle} (LGD ${activeGp?.lgd_code || '224150'}) • ${activeGp?.block_name || 'Kundrathur'}, ${activeGp?.district_name || 'Kancheepuram'}`;
 
   const handleOpenLogin = () => {
     if (onOpenLoginModal) {
@@ -76,13 +80,41 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
                 </span>
               </div>
               <p className="text-xs font-medium text-slate-500 dark:text-slate-400 hidden sm:block">
-                {t('pilotGP')}
+                {gpSubtitle}
               </p>
             </div>
           </div>
 
-          {/* Controls: Audio Read-Aloud, Language, Role, Dark Mode */}
+          {/* Controls: GP Switcher, Audio Read-Aloud, Language, Role, Dark Mode */}
           <div className="flex items-center space-x-1 sm:space-x-2.5">
+            {gpChoices.length > 1 && (
+              <select
+                data-testid="gp-switcher"
+                aria-label="Switch Gram Panchayat"
+                value={activeGp?.id || ''}
+                onChange={(e) => switchActiveGp(Number(e.target.value))}
+                className="max-w-[155px] sm:max-w-[200px] px-2.5 py-1.5 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-xs font-bold text-jjm-800 dark:text-sky-200 truncate"
+                title={allowedGps.length > 1 ? 'Switch Active Gram Panchayat Scope' : 'Browse Public GP Portals'}
+              >
+                {gpChoices.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.gp_code} — {g.name.replace(' Gram Panchayat', '')}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {user?.role === 'admin' && onOpenAdminGPs && (
+              <button
+                data-testid="admin-gp-console-btn"
+                onClick={onOpenAdminGPs}
+                className="flex px-2.5 py-1.5 rounded-lg font-bold text-xs items-center space-x-1 bg-purple-50 hover:bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-200 border border-purple-200 dark:border-purple-800"
+                title="Manage Panchayats & User GP Access"
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">GPs</span>
+              </button>
+            )}
             
             {/* Low Literacy Audio Read-Aloud Button */}
             <button

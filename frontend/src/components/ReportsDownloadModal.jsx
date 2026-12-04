@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useAuth } from '../context/AuthContext';
 import { 
   FileSpreadsheet, FileText, Download, X, CheckCircle2, 
   BarChart3, IndianRupee, Users, CheckSquare, Loader2
@@ -9,12 +10,14 @@ import { API_BASE } from '../config';
 
 export default function ReportsDownloadModal({ isOpen, onClose }) {
   const { t, i18n } = useTranslation();
+  const { token, activeGp } = useAuth();
   const [downloading, setDownloading] = useState({});
 
   if (!isOpen) return null;
 
   const isTamil = i18n.language === 'ta';
   const isHindi = i18n.language === 'hi';
+  const gpSlug = (activeGp?.gp_code || 'GP').toUpperCase();
 
   const reports = [
     {
@@ -27,10 +30,10 @@ export default function ReportsDownloadModal({ isOpen, onClose }) {
         : isHindi
         ? "राष्ट्रीय पंचायत पोर्टल प्रविष्टि हेतु 10 आधिकारिक संकेतकों के स्कोर और अंतराल का वार्षिक सारांश।"
         : "Complete 10-indicator scorecards, RAG status, target baselines, and A/B/C priority gaps for annual PAI portal upload.",
-      pdfUrl: `${API_BASE}/reports/indicators/pdf?gp_id=1`,
-      excelUrl: `${API_BASE}/reports/indicators/excel?gp_id=1`,
-      filenamePdf: "PAI_Theme4_Karasangal_Annual_Report.pdf",
-      filenameExcel: "PAI_Theme4_Karasangal_Annual_Report.xlsx",
+      pdfUrl: `${API_BASE}/reports/indicators/pdf`,
+      excelUrl: `${API_BASE}/reports/indicators/excel`,
+      filenamePdf: `PAI_Theme4_${gpSlug}_Annual_Report.pdf`,
+      filenameExcel: `PAI_Theme4_${gpSlug}_Annual_Report.xlsx`,
     },
     {
       id: 'bills-recovery',
@@ -41,11 +44,11 @@ export default function ReportsDownloadModal({ isOpen, onClose }) {
         ? "வருடாந்திர விநியோக செலவு மீட்பு விகிதம், வார்டு வாரியான வசூல் மற்றும் நிலுவைத் தொகை பட்டியல்."
         : isHindi
         ? "वार्षिक आपूर्ति लागत के विरुद्ध वसूली दर (%), वार्ड-वार राजस्व और बकाया राशि का पूर्ण विवरण।"
-        : "Recovery % against annual supply cost (₹6.8L), ward-level collection analytics, and top defaulter lists with PII masking.",
-      pdfUrl: `${API_BASE}/reports/bills-recovery/pdf?gp_id=1`,
-      excelUrl: `${API_BASE}/reports/bills-recovery/excel?gp_id=1`,
-      filenamePdf: "Water_Billing_Recovery_Audit_Karasangal.pdf",
-      filenameExcel: "Water_Billing_Recovery_Audit_Karasangal.xlsx",
+        : "Recovery % against annual supply cost, ward-level collection analytics, and top defaulter lists with PII masking.",
+      pdfUrl: `${API_BASE}/reports/bills-recovery/pdf`,
+      excelUrl: `${API_BASE}/reports/bills-recovery/excel`,
+      filenamePdf: `Water_Billing_Recovery_Audit_${gpSlug}.pdf`,
+      filenameExcel: `Water_Billing_Recovery_Audit_${gpSlug}.xlsx`,
     },
     {
       id: 'gram-sabha-decisions',
@@ -57,10 +60,10 @@ export default function ReportsDownloadModal({ isOpen, onClose }) {
         : isHindi
         ? "सभी 10 संकेतकों से जुड़े ग्राम सभा संकल्प, उत्तरदायी व्यक्ति, समय सीमा एवं लंबित निर्णयों का विवरण।"
         : "10-indicator agenda coverage, assigned officials, statutory deadlines, pipeline statuses, and carried-forward items.",
-      pdfUrl: `${API_BASE}/reports/gram-sabha-decisions/pdf?gp_id=1`,
-      excelUrl: `${API_BASE}/reports/gram-sabha-decisions/excel?gp_id=1`,
-      filenamePdf: "Gram_Sabha_Decisions_Audit_Karasangal.pdf",
-      filenameExcel: "Gram_Sabha_Decisions_Audit_Karasangal.xlsx",
+      pdfUrl: `${API_BASE}/reports/gram-sabha-decisions/pdf`,
+      excelUrl: `${API_BASE}/reports/gram-sabha-decisions/excel`,
+      filenamePdf: `Gram_Sabha_Decisions_Audit_${gpSlug}.pdf`,
+      filenameExcel: `Gram_Sabha_Decisions_Audit_${gpSlug}.xlsx`,
     },
     {
       id: 'task-closure',
@@ -72,17 +75,16 @@ export default function ReportsDownloadModal({ isOpen, onClose }) {
         : isHindi
         ? "कार्यों की पूर्णता, कार्य के बाद के जियोटैग्ड फोटो साक्ष्य, जीपीएस निर्देशांक और अधिकारी अनुमोदन रिकॉर्ड।"
         : "Remedial gap closures, after-work geotagged photographic proof, GPS timestamps, and officer approval audit trail.",
-      pdfUrl: `${API_BASE}/reports/task-closure/pdf?gp_id=1`,
-      excelUrl: `${API_BASE}/reports/task-closure/excel?gp_id=1`,
-      filenamePdf: "Task_Closure_Evidence_Audit_Karasangal.pdf",
-      filenameExcel: "Task_Closure_Evidence_Audit_Karasangal.xlsx",
+      pdfUrl: `${API_BASE}/reports/task-closure/pdf`,
+      excelUrl: `${API_BASE}/reports/task-closure/excel`,
+      filenamePdf: `Task_Closure_Evidence_Audit_${gpSlug}.pdf`,
+      filenameExcel: `Task_Closure_Evidence_Audit_${gpSlug}.xlsx`,
     }
   ];
 
   const handleDownload = async (url, defaultFilename, key) => {
     try {
       setDownloading(prev => ({ ...prev, [key]: true }));
-      const token = localStorage.getItem('token');
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
       
       const response = await fetch(url, { headers });

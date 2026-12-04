@@ -234,9 +234,11 @@ export default function LoginModal({ onClose }) {
 
               <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 space-y-1">
                 <div className="font-bold text-slate-700 dark:text-slate-300">Available Demo Credentials:</div>
-                <div>• Resident: <code className="text-jjm-600 font-mono">resident_karasangal</code> / <code className="font-mono">password123</code></div>
-                <div>• Field Worker: <code className="text-amber-600 font-mono">worker_karasangal</code> / <code className="font-mono">password123</code></div>
-                <div>• Officer: <code className="text-emerald-600 font-mono">officer_karasangal</code> / <code className="font-mono">password123</code></div>
+                <div>• Pilot Resident: <code className="text-jjm-600 font-mono">resident_karasangal</code> / <code className="font-mono">password123</code></div>
+                <div>• Pilot Field Worker: <code className="text-amber-600 font-mono">worker_karasangal</code> / <code className="font-mono">password123</code></div>
+                <div>• Pilot Officer: <code className="text-emerald-600 font-mono">officer_karasangal</code> / <code className="font-mono">password123</code></div>
+                <div>• Multi-GP Inspector: <code className="text-sky-600 font-mono">inspector_kundrathur</code> / <code className="font-mono">password123</code></div>
+                <div>• Sample GP Officers: <code className="text-teal-600 font-mono">officer_adp</code>, <code className="text-teal-600 font-mono">officer_mud</code>, <code className="text-teal-600 font-mono">officer_vdl</code> / <code className="font-mono">password123</code></div>
                 <div>• Admin: <code className="text-purple-600 font-mono">admin_karasangal</code> / <code className="font-mono">password123</code></div>
               </div>
 
