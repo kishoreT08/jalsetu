@@ -42,6 +42,8 @@ class GramPanchayatResponse(BaseModel):
 class UserResponse(BaseModel):
     id: int
     gp_id: Optional[int] = None
+    scope_level: str = "gp"
+    scope_id: Optional[int] = None
     username: str
     email: str
     full_name: str
@@ -66,6 +68,8 @@ class TokenData(BaseModel):
     sub: Optional[str] = None
     role: Optional[str] = None
     gp_id: Optional[int] = None
+    scope_level: Optional[str] = None
+    scope_id: Optional[int] = None
 
 # ----------------- Indicator Schemas (With EN, TA, HI names) -----------------
 class IndicatorResponse(BaseModel):

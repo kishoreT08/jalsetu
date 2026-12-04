@@ -35,7 +35,7 @@ from app.schemas.schemas import (
     BillingSummaryResponse, WardDefaulterSummary, MonthlyBillingTrend,
     BillingReminderRequest, BillingReminderResponse
 )
-from app.api.deps import get_current_user_optional, require_roles
+from app.api.deps import get_current_user_optional, require_roles, forbid_higher_role_household_pii
 from app.core.tenant import (
     TenantContext,
     get_tenant_context,
@@ -271,6 +271,7 @@ def get_bills(
     - Officers/Admins see resident names.
     - Public/Residents see House IDs with masked names.
     """
+    forbid_higher_role_household_pii(current_user)
     can_view_names = current_user is not None and current_user.role in [
         UserRole.PANCHAYAT_OFFICER.value,
         UserRole.ADMIN.value
@@ -332,6 +333,7 @@ def get_bill_by_id(
     current_user: Optional[User] = Depends(get_current_user_optional),
     tenant: TenantContext = Depends(get_tenant_context),
 ):
+    forbid_higher_role_household_pii(current_user)
     bill = get_scoped_or_404(db, HouseholdWaterBill, bill_id, tenant.gp_id, label="Bill")
 
     can_view_names = current_user is not None and current_user.role in [
@@ -473,6 +475,7 @@ def get_payment_receipt(
     current_user: Optional[User] = Depends(get_current_user_optional),
     tenant: TenantContext = Depends(get_tenant_context),
 ):
+    forbid_higher_role_household_pii(current_user)
     payment = scoped_query(db, HouseholdWaterPayment, tenant.gp_id).filter(
         HouseholdWaterPayment.receipt_number == receipt_number
     ).first()
@@ -530,6 +533,7 @@ def get_defaulter_list(
     Returns households with outstanding balance > 0 in the active GP.
     Privacy Rule: Officers/Admins see names; public/residents see House IDs only.
     """
+    forbid_higher_role_household_pii(current_user)
     can_view_names = current_user is not None and current_user.role in [
         UserRole.PANCHAYAT_OFFICER.value,
         UserRole.ADMIN.value
@@ -738,6 +742,7 @@ def export_billing_csv(
     Exports billing register or defaulters list for active GP as downloadable CSV.
     Enforces privacy masking: names are masked unless requested by officer/admin.
     """
+    forbid_higher_role_household_pii(current_user)
     can_view_names = current_user is not None and current_user.role in [
         UserRole.PANCHAYAT_OFFICER.value,
         UserRole.ADMIN.value

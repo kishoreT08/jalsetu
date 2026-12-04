@@ -28,9 +28,11 @@ from app.models.models import (
     HouseholdWaterPayment, BillingReminderLog, TaskNotification,
     FeederChannel, BlockageReport,
     WaterQualityAlert, WaterTestingReminder, DailySupplyVerification,
-    WaterLevelLog, RainfallConfig, PublicBuilding, WaterBudgetApproval
+    WaterLevelLog, RainfallConfig, PublicBuilding, WaterBudgetApproval,
+    GPScoreSnapshot
 )
 from app.services.scoring_service import calculate_metric_achievement
+from app.services.rollup_service import refresh_all_rollup_summaries
 
 def seed():
     print("[SEED] Resetting database tables for multi-GP normalized schema...")
@@ -119,6 +121,8 @@ def seed():
         full_name="Kundrathur Block Development Officer (District Admin)",
         phone="9840456789",
         role=UserRole.ADMIN.value,
+        scope_level="global",
+        scope_id=0,
         ward_no=None,
         is_active=True
     )
@@ -1622,12 +1626,52 @@ def seed():
             "rainfall_mm": 1265.0,
             "ind_ratios": {1: (1420, 1480), 2: (1360, 1480), 3: (9, 10), 4: (5, 5), 5: (10, 10), 6: (92, 100), 7: True, 8: True, 9: True, 10: True},
         },
+        {
+            "block": blk_sriperumbudur,
+            "block_name": "Sriperumbudur",
+            "district_name": "Kancheepuram",
+            "state_name": "Tamil Nadu",
+            "name": "Oragadam Gram Panchayat (Sample Data)",
+            "lgd_code": "224155",
+            "gp_code": "ORG",
+            "pincode": "602105",
+            "population": 3900,
+            "households_count": 880,
+            "total_wards": 5,
+            "lat": 12.8235,
+            "lon": 79.9612,
+            "languages": ["en", "ta"],
+            "rainfall_mm": 1140.0,
+            "stale_days_ago": 45,
+            "ind_ratios": {1: (620, 880), 2: (410, 880), 3: (3, 8), 4: (2, 4), 5: (4, 8), 6: (48, 100), 7: False, 8: True, 9: False, 10: True},
+        },
     ]
 
     sample_gps = []
     for spec in sample_specs:
         sgp = _seed_sample_gp(db, spec, indicators, hashed_pwd, user_admin)
         sample_gps.append(sgp)
+
+    # Approved empty GP in Kundrathur Block (demonstrates "No data" & exclusion from ranking/averages)
+    somangalam = GramPanchayat(
+        block_id=blk_kundrathur.id,
+        name="Somangalam Gram Panchayat (No Data Sample)",
+        lgd_code="224154",
+        gp_code="SOM",
+        block_name="Kundrathur",
+        district_name="Kancheepuram",
+        state_name="Tamil Nadu",
+        pincode="602109",
+        total_population=3100,
+        total_households=720,
+        total_wards=5,
+        latitude=12.9462,
+        longitude=80.0254,
+        languages=["en", "ta"],
+        status="approved",
+    )
+    db.add(somangalam)
+    db.flush()
 
     # Multi-GP Block Inspector user with access to Karasangal (default), Adappapattu, Mudichur
     inspector = User(
@@ -1638,6 +1682,7 @@ def seed():
         full_name="M. Aravindhan (Multi-GP Block Inspector)",
         phone="9840998877",
         role=UserRole.PANCHAYAT_OFFICER.value,
+        scope_level="gp",
         ward_no=None,
         is_active=True,
     )
@@ -1646,10 +1691,97 @@ def seed():
     db.add(UserGPAccess(user_id=inspector.id, gp_id=gp.id, is_default=True))
     for sgp in sample_gps[:2]:  # KAR, ADP, MUD (NOT VDL — verifies boundary!)
         db.add(UserGPAccess(user_id=inspector.id, gp_id=sgp.id, is_default=False))
+
+    print("[SEED] 31. Seeding Phase M2 Oversight Hierarchy Roles & Historical Trend Snapshots...")
+    m2_users = [
+        User(
+            gp_id=gp.id,
+            username="block_kundrathur",
+            email="bdo.kundrathur.m2@tn.gov.in",
+            hashed_password=hashed_pwd,
+            full_name="M. Aravindhan (Block Officer, Kundrathur)",
+            phone="9840811111",
+            role=UserRole.BLOCK_OFFICER.value,
+            scope_level="block",
+            scope_id=blk_kundrathur.id,
+            is_active=True,
+        ),
+        User(
+            gp_id=gp.id,
+            username="district_kancheepuram",
+            email="drda.kancheepuram@tn.gov.in",
+            hashed_password=hashed_pwd,
+            full_name="S. Kavitha (District Officer, Kancheepuram)",
+            phone="9840822222",
+            role=UserRole.DISTRICT_OFFICER.value,
+            scope_level="district",
+            scope_id=dist_kanchi.id,
+            is_active=True,
+        ),
+        User(
+            gp_id=gp.id,
+            username="state_tamilnadu",
+            email="rdpr.state@tn.gov.in",
+            hashed_password=hashed_pwd,
+            full_name="Directorate RD&PR (State Admin, Tamil Nadu)",
+            phone="9840833333",
+            role=UserRole.STATE_ADMIN.value,
+            scope_level="state",
+            scope_id=state_tn.id,
+            is_active=True,
+        ),
+        User(
+            gp_id=gp.id,
+            username="superadmin_jalsetu",
+            email="superadmin@jalsetu.gov.in",
+            hashed_password=hashed_pwd,
+            full_name="JalSetu National Super Admin",
+            phone="9840844444",
+            role=UserRole.SUPER_ADMIN.value,
+            scope_level="global",
+            scope_id=0,
+            is_active=True,
+        ),
+    ]
+    db.add_all(m2_users)
     db.commit()
 
+    # Seed historical monthly score snapshots for reporting GPs (for Trend Over Time chart)
+    now_dt = datetime.now(timezone.utc).replace(tzinfo=None)
+    historical_months = []
+    for m_back in (3, 2, 1):
+        dt = now_dt - timedelta(days=30 * m_back)
+        historical_months.append((dt.strftime("%Y-%m"), dt.date(), m_back))
+
+    reporting_offsets = [
+        (gp.id, gp.block_id, dist_kanchi.id, state_tn.id, 84.5, 100.0, 1),
+        (sample_gps[0].id, sample_gps[0].block_id, dist_kanchi.id, state_tn.id, 78.2, 100.0, 2),
+        (sample_gps[1].id, sample_gps[1].block_id, dist_kanchi.id, state_tn.id, 61.4, 100.0, 4),
+        (sample_gps[2].id, sample_gps[2].block_id, dist_chengal.id, state_tn.id, 93.0, 100.0, 0),
+        (sample_gps[3].id, sample_gps[3].block_id, dist_kanchi.id, state_tn.id, 52.8, 100.0, 6),
+    ]
+    for target_gp_id, b_id, d_id, s_id, base_sc, comp_pct, pa in reporting_offsets:
+        for p_month, snap_d, m_back in historical_months:
+            delta = m_back * 2.3
+            db.add(GPScoreSnapshot(
+                gp_id=target_gp_id,
+                block_id=b_id,
+                district_id=d_id,
+                state_id=s_id,
+                period_label=p_month,
+                snapshot_date=snap_d,
+                has_data=True,
+                composite_score=round(max(10.0, base_sc - delta), 2),
+                data_completeness_pct=comp_pct,
+                priority_a_count=pa,
+            ))
+    db.commit()
+
+    print("[SEED] 32. Computing initial Phase M2 precomputed roll-up summary tables...")
+    refresh_all_rollup_summaries(db)
+
     db.close()
-    print("[SEED] SUCCESS: Pilot Karasangal GP + 3 Sample GPs & Multi-GP Inspector seeded cleanly!")
+    print("[SEED] SUCCESS: Pilot Karasangal GP + Sample/No-Data GPs + M2 Oversight Roles seeded cleanly!")
 
 
 def _seed_sample_gp(db, spec: dict, indicators: list, hashed_pwd: str, admin_user: User) -> GramPanchayat:
@@ -1765,6 +1897,8 @@ def _seed_sample_gp(db, spec: dict, indicators: list, hashed_pwd: str, admin_use
 
     # Indicator Data Points
     ratios = spec["ind_ratios"]
+    stale_days_ago = spec.get("stale_days_ago")
+    rec_time = (datetime.now(timezone.utc) - timedelta(days=stale_days_ago)) if stale_days_ago else datetime.now(timezone.utc)
     for ind in indicators:
         val = ratios[ind.number]
         if isinstance(val, bool):
@@ -1780,6 +1914,7 @@ def _seed_sample_gp(db, spec: dict, indicators: list, hashed_pwd: str, admin_use
                 weighted_score=round((ach_pct / 100.0) * ind.current_weight, 2),
                 status=st,
                 remarks=f"[SAMPLE DATA] {code} indicator baseline",
+                recorded_at=rec_time,
             )
         else:
             num, den = val
@@ -1796,6 +1931,7 @@ def _seed_sample_gp(db, spec: dict, indicators: list, hashed_pwd: str, admin_use
                 weighted_score=round((ach_pct / 100.0) * ind.current_weight, 2),
                 status=st,
                 remarks=f"[SAMPLE DATA] {code} indicator baseline",
+                recorded_at=rec_time,
             )
         db.add(dp)
 

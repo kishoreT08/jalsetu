@@ -6,7 +6,7 @@ from app.core.database import get_db
 from app.models.models import GramPanchayat, Indicator, IndicatorDataPoint, WaterSource, WaterBody, User, UserRole
 from app.schemas.schemas import GramPanchayatResponse
 from app.services.scoring_service import compute_composite_pai_score, recalculate_gp_metrics
-from app.api.deps import get_current_user_optional, require_roles
+from app.api.deps import forbid_higher_role_household_pii, get_current_user_optional, require_roles
 from app.core.tenant import TenantContext, get_tenant_context, scoped_query
 from app.services.reports_export_service import (
     generate_indicator_summary_excel, generate_indicator_summary_pdf,
@@ -54,6 +54,8 @@ def download_bills_recovery_excel(
     current_user: Optional[User] = Depends(get_current_user_optional)
 ):
     """Downloads Bills and Recovery Excel workbook scoped strictly to active GP."""
+    if current_user:
+        forbid_higher_role_household_pii(current_user)
     is_officer = current_user and current_user.role in [UserRole.PANCHAYAT_OFFICER.value, UserRole.ADMIN.value]
     buf = generate_bills_recovery_excel(db, gp_id=tenant.gp_id, is_officer=is_officer)
     filename = f"JalSetu_Bills_Recovery_Report_{tenant.gp_code}.xlsx"
@@ -70,6 +72,8 @@ def download_bills_recovery_pdf(
     current_user: Optional[User] = Depends(get_current_user_optional)
 ):
     """Downloads Bills and Recovery PDF audit report scoped strictly to active GP."""
+    if current_user:
+        forbid_higher_role_household_pii(current_user)
     is_officer = current_user and current_user.role in [UserRole.PANCHAYAT_OFFICER.value, UserRole.ADMIN.value]
     buf = generate_bills_recovery_pdf(db, gp_id=tenant.gp_id, is_officer=is_officer)
     filename = f"JalSetu_Bills_Recovery_Report_{tenant.gp_code}.pdf"

@@ -98,19 +98,26 @@ class UserRole(str, enum.Enum):
     RESIDENT = "resident"
     FIELD_WORKER = "field_worker"
     PANCHAYAT_OFFICER = "panchayat_officer"
+    GP_OFFICER = "gp_officer"
+    BLOCK_OFFICER = "block_officer"
+    DISTRICT_OFFICER = "district_officer"
+    STATE_ADMIN = "state_admin"
     ADMIN = "admin"
+    SUPER_ADMIN = "super_admin"
 
 class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
     gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=True, index=True, default=1)
+    scope_level = Column(String(20), nullable=False, default="gp", index=True)  # gp, block, district, state, global
+    scope_id = Column(Integer, nullable=True, index=True)  # gp_id / block_id / district_id / state_id / None
     username = Column(String(60), unique=True, index=True, nullable=False)
     email = Column(String(120), unique=True, index=True, nullable=False)
     hashed_password = Column(String(255), nullable=False)
     full_name = Column(String(120), nullable=False)
     phone = Column(String(20), nullable=True)
-    role = Column(String(30), default="resident", nullable=False) # resident, field_worker, panchayat_officer, admin
+    role = Column(String(30), default="resident", nullable=False)
     ward_no = Column(Integer, nullable=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=utcnow)
@@ -988,6 +995,98 @@ class StoredFile(Base):
 
     gram_panchayat = relationship("GramPanchayat")
     uploaded_by = relationship("User", foreign_keys=[uploaded_by_id])
+
+
+# ----------------------------------------------------
+# 37. Phase M2: Precomputed Roll-Up Summary & Trend Tables
+# ----------------------------------------------------
+class GPTheme4Summary(Base):
+    """Precomputed GP-level PAI Theme 4 summary for fast Block/District/State roll-ups."""
+    __tablename__ = "gp_theme4_summaries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), unique=True, nullable=False, index=True)
+    block_id = Column(Integer, ForeignKey("blocks.id"), nullable=True, index=True)
+    district_id = Column(Integer, ForeignKey("districts.id"), nullable=True, index=True)
+    state_id = Column(Integer, ForeignKey("states.id"), nullable=True, index=True)
+
+    lgd_code = Column(String(30), nullable=False, index=True)
+    gp_code = Column(String(12), nullable=False, index=True)
+    gp_name = Column(String(150), nullable=False)
+    block_name = Column(String(100), nullable=False, default="")
+    district_name = Column(String(100), nullable=False, default="")
+    state_name = Column(String(100), nullable=False, default="")
+    gp_status = Column(String(20), nullable=False, default="approved", index=True)
+
+    has_data = Column(Boolean, nullable=False, default=False, index=True)
+    indicators_reported_count = Column(Integer, nullable=False, default=0)
+    data_completeness_pct = Column(Float, nullable=False, default=0.0)
+    composite_score = Column(Float, nullable=True, index=True)  # NULL when has_data is False (never 0)
+    star_rating = Column(Integer, nullable=True)
+    tier_label = Column(String(80), nullable=False, default="No data")
+
+    priority_a_count = Column(Integer, nullable=False, default=0)
+    priority_b_count = Column(Integer, nullable=False, default=0)
+    priority_c_count = Column(Integer, nullable=False, default=0)
+    missing_count = Column(Integer, nullable=False, default=10)
+
+    mandatory_priority_a_flag = Column(Boolean, nullable=False, default=False, index=True)
+    mandatory_priority_a_codes = Column(JSON, nullable=False, default=list)
+    indicator_statuses_json = Column(JSON, nullable=False, default=dict)
+
+    last_updated_at = Column(DateTime, nullable=True, index=True)
+    computed_at = Column(DateTime, default=utcnow, nullable=False)
+
+    gram_panchayat = relationship("GramPanchayat")
+
+
+class HierarchyRollupSummary(Base):
+    """Precomputed roll-up summary per Block / District / State / Global scope."""
+    __tablename__ = "hierarchy_rollup_summaries"
+    __table_args__ = (UniqueConstraint("scope_level", "scope_id", name="uq_hierarchy_rollup_scope"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    scope_level = Column(String(20), nullable=False, index=True)  # block, district, state, global
+    scope_id = Column(Integer, nullable=False, index=True)  # 0 for global
+    scope_name = Column(String(150), nullable=False)
+    parent_name = Column(String(150), nullable=True)
+
+    total_gps = Column(Integer, nullable=False, default=0)
+    reporting_gps = Column(Integer, nullable=False, default=0)
+    no_data_gps = Column(Integer, nullable=False, default=0)
+    avg_composite_score = Column(Float, nullable=True)  # Mean over reporting_gps ONLY (None if 0 reporting)
+    avg_completeness_pct = Column(Float, nullable=False, default=0.0)
+
+    total_priority_a = Column(Integer, nullable=False, default=0)
+    total_priority_b = Column(Integer, nullable=False, default=0)
+    total_priority_c = Column(Integer, nullable=False, default=0)
+    mandatory_a_gp_count = Column(Integer, nullable=False, default=0)
+    stale_gp_count = Column(Integer, nullable=False, default=0)
+
+    weakest_indicators_json = Column(JSON, nullable=False, default=list)
+    indicator_averages_json = Column(JSON, nullable=False, default=dict)
+    computed_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class GPScoreSnapshot(Base):
+    """Periodic score snapshots per GP used for Block/District/State trend-over-time charts."""
+    __tablename__ = "gp_score_snapshots"
+    __table_args__ = (UniqueConstraint("gp_id", "period_label", name="uq_gp_score_snapshot_period"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True)
+    block_id = Column(Integer, nullable=True, index=True)
+    district_id = Column(Integer, nullable=True, index=True)
+    state_id = Column(Integer, nullable=True, index=True)
+
+    period_label = Column(String(20), nullable=False, index=True)  # YYYY-MM
+    snapshot_date = Column(Date, nullable=False, index=True)
+    has_data = Column(Boolean, nullable=False, default=False)
+    composite_score = Column(Float, nullable=True)
+    data_completeness_pct = Column(Float, nullable=False, default=0.0)
+    priority_a_count = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=utcnow)
+
 
 
 

@@ -69,6 +69,11 @@ def recalculate_gp_metrics(db: Session, gp_id: int = 1):
         dp.status = status
 
     db.commit()
+    try:
+        from app.services.rollup_service import refresh_gp_summary_and_ancestors
+        refresh_gp_summary_and_ancestors(db, gp_id)
+    except Exception:
+        pass
 
 def compute_composite_pai_score(data_points: List[IndicatorDataPoint], indicators_dict: Dict[int, Indicator]) -> Dict[str, Any]:
     """

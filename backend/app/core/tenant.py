@@ -15,10 +15,16 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import text
 from sqlalchemy.orm import Query, Session
 
-from app.api.deps import get_current_user, get_current_user_optional, oauth2_scheme
+from app.api.deps import (
+    ROLE_ALIASES,
+    canonicalize_role,
+    get_current_user,
+    get_current_user_optional,
+    oauth2_scheme,
+)
 from app.core.database import get_db
 from app.core.security import decode_token
-from app.models.models import GramPanchayat, Household, User, UserGPAccess, UserRole
+from app.models.models import Block, District, GramPanchayat, Household, State, User, UserGPAccess, UserRole
 
 T = TypeVar("T")
 
@@ -42,8 +48,91 @@ class TenantContext:
     is_authenticated: bool
 
 
+def resolve_user_scope(db: Session, user: User) -> dict:
+    """Returns canonical administrative scope level and id for any user."""
+    raw_role = (user.role or UserRole.RESIDENT.value).lower()
+    canon_role = canonicalize_role(raw_role)
+    scope_level = (getattr(user, "scope_level", None) or "").lower()
+    scope_id = getattr(user, "scope_id", None)
+
+    if not scope_level:
+        if raw_role == UserRole.BLOCK_OFFICER.value:
+            scope_level = "block"
+        elif raw_role == UserRole.DISTRICT_OFFICER.value:
+            scope_level = "district"
+        elif raw_role == UserRole.STATE_ADMIN.value:
+            scope_level = "state"
+        elif raw_role in (UserRole.SUPER_ADMIN.value, UserRole.ADMIN.value):
+            scope_level = "global"
+        else:
+            scope_level = "gp"
+
+    scope_name = None
+    if scope_level == "block" and scope_id:
+        blk = db.query(Block).filter(Block.id == int(scope_id)).first()
+        scope_name = blk.name if blk else None
+    elif scope_level == "district" and scope_id:
+        dist = db.query(District).filter(District.id == int(scope_id)).first()
+        scope_name = dist.name if dist else None
+    elif scope_level == "state" and scope_id:
+        st = db.query(State).filter(State.id == int(scope_id)).first()
+        scope_name = st.name if st else None
+    elif scope_level == "global":
+        scope_name = "All States (National / Super Admin)"
+
+    return {
+        "raw_role": raw_role,
+        "canonical_role": canon_role,
+        "scope_level": scope_level,
+        "scope_id": int(scope_id) if scope_id is not None else None,
+        "scope_name": scope_name,
+    }
+
+
 def resolve_user_allowed_gp_ids(db: Session, user: User) -> List[int]:
     """Returns server-authoritative list of gp_id values this user is permitted to access."""
+    scope = resolve_user_scope(db, user)
+    scope_level = scope["scope_level"]
+    scope_id = scope["scope_id"]
+    raw_role = scope["raw_role"]
+
+    if scope_level == "block" and scope_id:
+        rows = (
+            db.query(GramPanchayat.id)
+            .filter(GramPanchayat.block_id == scope_id, GramPanchayat.status == "approved")
+            .order_by(GramPanchayat.id.asc())
+            .all()
+        )
+        return [int(r[0]) for r in rows]
+
+    if scope_level == "district" and scope_id:
+        rows = (
+            db.query(GramPanchayat.id)
+            .join(Block, GramPanchayat.block_id == Block.id)
+            .filter(Block.district_id == scope_id, GramPanchayat.status == "approved")
+            .order_by(GramPanchayat.id.asc())
+            .all()
+        )
+        return [int(r[0]) for r in rows]
+
+    if scope_level == "state" and scope_id:
+        rows = (
+            db.query(GramPanchayat.id)
+            .join(Block, GramPanchayat.block_id == Block.id)
+            .join(District, Block.district_id == District.id)
+            .filter(District.state_id == scope_id, GramPanchayat.status == "approved")
+            .order_by(GramPanchayat.id.asc())
+            .all()
+        )
+        return [int(r[0]) for r in rows]
+
+    if raw_role == UserRole.SUPER_ADMIN.value or (scope_level == "global" and raw_role == UserRole.ADMIN.value):
+        # Preserve explicit UserGPAccess assignments if set for scoped admins while granting full access to global admins
+        explicit = db.query(UserGPAccess).filter(UserGPAccess.user_id == user.id).all()
+        if raw_role == UserRole.SUPER_ADMIN.value or not explicit:
+            rows = db.query(GramPanchayat.id).order_by(GramPanchayat.id.asc()).all()
+            return [int(r[0]) for r in rows]
+
     rows = db.query(UserGPAccess).filter(UserGPAccess.user_id == user.id).all()
     ids = [int(r.gp_id) for r in rows]
     if user.gp_id and int(user.gp_id) not in ids:
@@ -146,7 +235,7 @@ def get_tenant_context(
         gp = db.query(GramPanchayat).filter(GramPanchayat.id == active_gp_id).first()
         if not gp:
             raise HTTPException(status_code=404, detail="Assigned Gram Panchayat not found.")
-        if gp.status == "suspended" and current_user.role != UserRole.ADMIN.value:
+        if gp.status == "suspended" and current_user.role not in (UserRole.ADMIN.value, UserRole.SUPER_ADMIN.value):
             raise HTTPException(status_code=403, detail="This Gram Panchayat portal is currently suspended.")
         return _build_context(db, gp, current_user, allowed)
 

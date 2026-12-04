@@ -4,14 +4,15 @@ All queries strictly filter by the resolved approved GP's server-side ID
 and mask all personal household identifiers.
 """
 
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.tenant import resolve_approved_gp_by_lgd
+from app.api.deps import get_current_user_optional, forbid_higher_role_household_pii
 from app.models.models import (
-    GramPanchayat, Indicator, IndicatorDataPoint, Household,
+    GramPanchayat, Indicator, IndicatorDataPoint, Household, User,
     WaterSource, WaterBody, Task, Meeting, MeetingDecision
 )
 from app.services.scoring_service import compute_composite_pai_score, recalculate_gp_metrics
@@ -119,8 +120,13 @@ def get_public_gp_scorecard(lgd_code: str, db: Session = Depends(get_db)) -> Dic
 
 
 @router.get("/gp/{lgd_code}/households")
-def get_public_gp_households(lgd_code: str, db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
-    """Public masked household list strictly scoped to one approved GP."""
+def get_public_gp_households(
+    lgd_code: str,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user_optional),
+) -> List[Dict[str, Any]]:
+    """Public masked household list strictly scoped to one approved GP (blocked for higher oversight roles)."""
+    forbid_higher_role_household_pii(current_user)
     gp = resolve_approved_gp_by_lgd(db, lgd_code)
     rows = (
         db.query(Household)

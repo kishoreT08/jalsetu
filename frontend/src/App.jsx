@@ -30,16 +30,17 @@ import AIInsightsView from './components/AIInsightsView';
 import AssistantPanel from './components/AssistantPanel';
 import AdminGPModal from './components/AdminGPModal';
 import PublicGPPage from './components/PublicGPPage';
+import RollupDashboardView from './components/RollupDashboardView';
 import { 
   BarChart3, MapPin, Home, Wrench, FileSpreadsheet, 
-  AlertCircle, History, Sliders, Volume2, ListFilter, Camera, IndianRupee, Users, ListTodo, Droplets, Sparkles
+  AlertCircle, History, Sliders, Volume2, ListFilter, Camera, IndianRupee, Users, ListTodo, Droplets, Sparkles, Layers
 } from 'lucide-react';
 
 import { API_BASE } from './config';
 
 export default function App() {
   const { t } = useTranslation();
-  const { isOfficerOrAdmin, canEnterData, canUploadEvidence, activeGp, gpVersion, routeLgdCode } = useAuth();
+  const { user, isOfficerOrAdmin, isHigherRole, isOversightUser, canEnterData, canUploadEvidence, activeGp, gpVersion, routeLgdCode } = useAuth();
   
   const [activeTab, setActiveTab] = useState('scorecard');
   const [scoreData, setScoreData] = useState(null);
@@ -88,6 +89,14 @@ export default function App() {
     fetchScoreAndMetrics();
   }, [gpVersion]);
 
+  useEffect(() => {
+    if (isHigherRole) {
+      setActiveTab('rollup');
+    } else if (activeTab === 'rollup' && !isOversightUser) {
+      setActiveTab('scorecard');
+    }
+  }, [user?.role, isHigherRole, isOversightUser]);
+
   const openDataEntry = (metric = null) => {
     setDataEntryMetric(metric);
     setDataEntryModalOpen(true);
@@ -98,22 +107,31 @@ export default function App() {
     setEvidenceModalOpen(true);
   };
 
-  const navTabs = [
-    { id: 'scorecard', label: t('nav.scorecard'), icon: BarChart3 },
-    { id: 'gaps', label: 'A/B/C Priority Gaps', icon: ListFilter },
-    { id: 'insights', label: 'AI Insights & RWH', icon: Sparkles },
-    { id: 'tasks', label: t('nav.tasks') || 'Remedial Tasks', icon: ListTodo },
-    { id: 'evidence', label: 'Geotagged Evidence', icon: Camera },
-    { id: 'map', label: t('nav.map'), icon: MapPin },
-    { id: 'households', label: t('nav.households'), icon: Home },
-    { id: 'supply', label: t('nav.supplyCoverage') || 'Supply & Coverage Gap', icon: Droplets },
-    { id: 'billing', label: t('nav.billing'), icon: IndianRupee },
-    { id: 'meetings', label: t('nav.meetings') || 'Gram Sabha & Decisions', icon: Users },
-    { id: 'testing', label: t('nav.waterTesting'), icon: Wrench },
-    { id: 'budget', label: t('nav.waterBudget'), icon: FileSpreadsheet },
-    { id: 'grievance', label: t('nav.grievances'), icon: AlertCircle },
-    ...(isOfficerOrAdmin ? [{ id: 'audit', label: t('nav.audit'), icon: History }] : [])
-  ];
+  const navTabs = isHigherRole
+    ? [
+        { id: 'rollup', label: t('nav.rollup') || 'Roll-Up Dashboard', icon: Layers },
+        { id: 'scorecard', label: t('nav.scorecard'), icon: BarChart3 },
+        { id: 'map', label: t('nav.map'), icon: MapPin },
+        { id: 'meetings', label: t('nav.meetings') || 'Gram Sabha & Decisions', icon: Users },
+        { id: 'audit', label: t('nav.audit'), icon: History },
+      ]
+    : [
+        ...(isOversightUser ? [{ id: 'rollup', label: t('nav.rollup') || 'Roll-Up Dashboard', icon: Layers }] : []),
+        { id: 'scorecard', label: t('nav.scorecard'), icon: BarChart3 },
+        { id: 'gaps', label: 'A/B/C Priority Gaps', icon: ListFilter },
+        { id: 'insights', label: 'AI Insights & RWH', icon: Sparkles },
+        { id: 'tasks', label: t('nav.tasks') || 'Remedial Tasks', icon: ListTodo },
+        { id: 'evidence', label: 'Geotagged Evidence', icon: Camera },
+        { id: 'map', label: t('nav.map'), icon: MapPin },
+        { id: 'households', label: t('nav.households'), icon: Home },
+        { id: 'supply', label: t('nav.supplyCoverage') || 'Supply & Coverage Gap', icon: Droplets },
+        { id: 'billing', label: t('nav.billing'), icon: IndianRupee },
+        { id: 'meetings', label: t('nav.meetings') || 'Gram Sabha & Decisions', icon: Users },
+        { id: 'testing', label: t('nav.waterTesting'), icon: Wrench },
+        { id: 'budget', label: t('nav.waterBudget'), icon: FileSpreadsheet },
+        { id: 'grievance', label: t('nav.grievances'), icon: AlertCircle },
+        ...(isOfficerOrAdmin ? [{ id: 'audit', label: t('nav.audit'), icon: History }] : [])
+      ];
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-sans transition-colors pb-20 sm:pb-8">
@@ -143,14 +161,16 @@ export default function App() {
       <main id="main-content" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         
         {/* Banner with Composite PAI Theme 4 Score & Quick Action Buttons */}
-        <ScorecardBanner
-          scoreData={scoreData}
-          onOpenWeights={() => setWeightModalOpen(true)}
-          onOpenReport={() => setReportModalOpen(true)}
-          onOpenOfficialReports={() => setReportsDownloadModalOpen(true)}
-          onOpenDataEntry={() => openDataEntry(null)}
-          onOpenEvidence={() => openEvidenceUpload(null)}
-        />
+        {activeTab !== 'rollup' && (
+          <ScorecardBanner
+            scoreData={scoreData}
+            onOpenWeights={() => setWeightModalOpen(true)}
+            onOpenReport={() => setReportModalOpen(true)}
+            onOpenOfficialReports={() => setReportsDownloadModalOpen(true)}
+            onOpenDataEntry={() => openDataEntry(null)}
+            onOpenEvidence={() => openEvidenceUpload(null)}
+          />
+        )}
 
         {/* Big Icon Navigation Bar for Low-Literacy & Usability */}
         <div className="flex items-center space-x-2 overflow-x-auto pb-4 mb-6 scrollbar-none border-b border-slate-200 dark:border-slate-800">
@@ -175,6 +195,10 @@ export default function App() {
         </div>
 
         {/* Tab Views */}
+        {activeTab === 'rollup' && isOversightUser && (
+          <RollupDashboardView key={`rollup_${user?.role}_${user?.scope_level}_${user?.scope_id}`} />
+        )}
+
         {activeTab === 'scorecard' && (
           <div className="space-y-8">
             <div className="flex items-center justify-between">

@@ -99,7 +99,7 @@ export const AuthProvider = ({ children }) => {
       const [profileRes, scRes, hhRes, assetsRes, tasksRes, decRes] = await Promise.all([
         axios.get(`${API_BASE}/gp/${lgdCode}`),
         axios.get(`${API_BASE}/gp/${lgdCode}/scorecard`),
-        axios.get(`${API_BASE}/gp/${lgdCode}/households`),
+        axios.get(`${API_BASE}/gp/${lgdCode}/households`).catch(() => ({ data: [] })),
         axios.get(`${API_BASE}/gp/${lgdCode}/water-assets`),
         axios.get(`${API_BASE}/gp/${lgdCode}/tasks`),
         axios.get(`${API_BASE}/gp/${lgdCode}/decisions`),
@@ -304,12 +304,26 @@ export const AuthProvider = ({ children }) => {
     setGpVersion((v) => v + 1);
   };
 
-  const isOfficerOrAdmin = user && (user.role === 'panchayat_officer' || user.role === 'admin');
-  const isFieldWorker = user && user.role === 'field_worker';
-  const isResident = user && user.role === 'resident';
-  const canEnterData = user && ['field_worker', 'panchayat_officer', 'admin'].includes(user.role);
-  const canUploadEvidence = user && ['field_worker', 'panchayat_officer', 'admin'].includes(user.role);
-  const canVerifyEvidence = user && ['panchayat_officer', 'admin'].includes(user.role);
+  const isHigherRole = Boolean(
+    user && ['block_officer', 'district_officer', 'state_admin', 'super_admin'].includes(user.role)
+  );
+  const isOversightUser = Boolean(
+    user && ['block_officer', 'district_officer', 'state_admin', 'super_admin', 'admin'].includes(user.role)
+  );
+  const isOfficerOrAdmin = Boolean(
+    user && ['panchayat_officer', 'gp_officer', 'admin', 'super_admin'].includes(user.role)
+  );
+  const isFieldWorker = Boolean(user && user.role === 'field_worker');
+  const isResident = Boolean(user && user.role === 'resident');
+  const canEnterData = Boolean(
+    user && ['field_worker', 'panchayat_officer', 'gp_officer', 'admin'].includes(user.role)
+  );
+  const canUploadEvidence = Boolean(
+    user && ['field_worker', 'panchayat_officer', 'gp_officer', 'admin'].includes(user.role)
+  );
+  const canVerifyEvidence = Boolean(
+    user && ['panchayat_officer', 'gp_officer', 'admin'].includes(user.role)
+  );
 
   return (
     <AuthContext.Provider
@@ -332,6 +346,8 @@ export const AuthProvider = ({ children }) => {
         exitPublicGpRoute,
         refreshGpDirectory,
         logout,
+        isHigherRole,
+        isOversightUser,
         isOfficerOrAdmin,
         isFieldWorker,
         isResident,

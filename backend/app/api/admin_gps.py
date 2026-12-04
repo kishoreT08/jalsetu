@@ -284,6 +284,11 @@ def create_gram_panchayat(
     )
     db.commit()
     db.refresh(gp)
+    try:
+        from app.services.rollup_service import refresh_gp_summary_and_ancestors
+        refresh_gp_summary_and_ancestors(db, gp.id)
+    except Exception:
+        pass
 
     return {
         "id": gp.id,
@@ -324,6 +329,11 @@ def update_gp_status(
         gp_id=gp.id,
     )
     db.commit()
+    try:
+        from app.services.rollup_service import refresh_gp_summary_and_ancestors
+        refresh_gp_summary_and_ancestors(db, gp.id)
+    except Exception:
+        pass
     return {"id": gp.id, "lgd_code": gp.lgd_code, "name": gp.name, "status": gp.status}
 
 

@@ -1,10 +1,13 @@
+import asyncio
+from contextlib import asynccontextmanager
+import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.database import Base, engine, SessionLocal
 from app.core.rate_limiter import RateLimitMiddleware
 from app.models.models import Indicator
-from app.api import auth, indicators, households, assets, water_tests, grievances, audit, reports, evidence, billing, meetings, tasks, water_assets, supply_checks, ai, insights, gp_public, admin_gps
+from app.api import auth, indicators, households, assets, water_tests, grievances, audit, reports, evidence, billing, meetings, tasks, water_assets, supply_checks, ai, insights, gp_public, admin_gps, rollup
 
 # Create tables if not existing
 Base.metadata.create_all(bind=engine)
@@ -26,12 +29,42 @@ def ensure_database_seeded():
 
 ensure_database_seeded()
 
+
+async def _periodic_rollup_scheduler():
+    """Scheduled background refresh of Theme 4 precomputed roll-up summaries."""
+    interval = max(60, int(settings.ROLLUP_REFRESH_INTERVAL_SECONDS or 900))
+    while True:
+        await asyncio.sleep(interval)
+        db = SessionLocal()
+        try:
+            from app.services.rollup_service import refresh_all_rollup_summaries
+            refresh_all_rollup_summaries(db)
+        except Exception:
+            pass
+        finally:
+            db.close()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = None
+    is_serverless = bool(os.environ.get("VERCEL") or os.environ.get("PYTEST_CURRENT_TEST"))
+    if not is_serverless:
+        task = asyncio.create_task(_periodic_rollup_scheduler())
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
     description=settings.PROJECT_DESCRIPTION,
     version=settings.VERSION,
     docs_url="/docs",
-    redoc_url="/redoc"
+    redoc_url="/redoc",
+    lifespan=lifespan,
 )
 
 # Rate limiting middleware
@@ -67,6 +100,7 @@ app.include_router(insights.router, prefix="/api/insights", tags=["AI Insights &
 app.include_router(insights.router, prefix=f"{settings.API_V1_STR}/insights", tags=["AI Insights & Planners (v1)"])
 app.include_router(gp_public.router, prefix=f"{settings.API_V1_STR}", tags=["Multi-GP Public Routes"])
 app.include_router(admin_gps.router, prefix=f"{settings.API_V1_STR}/admin", tags=["Multi-GP Admin Management"])
+app.include_router(rollup.router, prefix=f"{settings.API_V1_STR}/rollup", tags=["Multi-Panchayat Roll-Ups"])
 
 @app.get("/")
 def root():

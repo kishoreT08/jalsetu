@@ -10,7 +10,7 @@ from app.schemas.schemas import (
     ComplaintCreate, ComplaintUpdate, ComplaintResponse,
     ComplaintClassifyRequest, ComplaintClassifyResponse
 )
-from app.api.deps import get_current_user_optional, require_roles
+from app.api.deps import get_current_user_optional, require_roles, forbid_higher_role_household_pii
 from app.core.tenant import (
     TenantContext, get_tenant_context, require_authenticated_tenant,
     scoped_query, get_scoped_or_404
@@ -109,8 +109,10 @@ def get_grievances(
     category: Optional[str] = Query(None, description="Filter by category"),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
+    current_user: Optional[User] = Depends(get_current_user_optional),
 ):
-    """List grievances/complaints strictly within the active Gram Panchayat."""
+    """List grievances/complaints strictly within the active Gram Panchayat (blocked for higher oversight PII privacy)."""
+    forbid_higher_role_household_pii(current_user)
     query = scoped_query(db, Complaint, tenant.gp_id)
     if status:
         query = query.filter(Complaint.status == status)

@@ -13,6 +13,7 @@ export default function PublicGPPage({ onOpenLogin }) {
     navigateToPublicGp,
     exitPublicGpRoute,
     user,
+    isHigherRole,
     allowedGps,
     switchActiveGp,
   } = useAuth();
@@ -52,7 +53,7 @@ export default function PublicGPPage({ onOpenLogin }) {
   const indicators = scorecard?.indicators || [];
   const sources = waterAssets?.water_sources || [];
   const bodies = waterAssets?.water_bodies || [];
-  const canEnterThisGp = user && allowedGps.some((g) => g.id === profile.id);
+  const canEnterThisGp = !isHigherRole && user && allowedGps.some((g) => g.id === profile.id);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
@@ -155,7 +156,7 @@ export default function PublicGPPage({ onOpenLogin }) {
         {[
           { id: 'overview', label: 'PAI Indicators', icon: Award },
           { id: 'assets', label: `Water Assets (${sources.length + bodies.length})`, icon: Droplets },
-          { id: 'households', label: `Masked Households (${households.length})`, icon: Home },
+          ...(!isHigherRole ? [{ id: 'households', label: `Masked Households (${households.length})`, icon: Home }] : []),
           { id: 'tasks', label: `Tasks (${tasks.length})`, icon: ListTodo },
           { id: 'decisions', label: `Gram Sabha (${decisions.length})`, icon: Users },
         ].map((t) => {

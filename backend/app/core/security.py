@@ -23,6 +23,8 @@ def create_access_token(
     subject: Union[str, Any],
     role: str,
     gp_id: Optional[int] = None,
+    scope_level: Optional[str] = None,
+    scope_id: Optional[int] = None,
     expires_delta: Optional[timedelta] = None
 ) -> str:
     if expires_delta:
@@ -38,6 +40,10 @@ def create_access_token(
     }
     if gp_id is not None:
         to_encode["gp_id"] = int(gp_id)
+    if scope_level is not None:
+        to_encode["scope_level"] = str(scope_level)
+    if scope_id is not None:
+        to_encode["scope_id"] = int(scope_id)
     encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
     return encoded_jwt
 

@@ -302,6 +302,11 @@ def apply_indicator_update(
 
     db.commit()
     db.refresh(dp)
+    try:
+        from app.services.rollup_service import refresh_gp_summary_and_ancestors
+        refresh_gp_summary_and_ancestors(db, dp.gp_id)
+    except Exception:
+        pass
 
     return {
         "dp": dp,

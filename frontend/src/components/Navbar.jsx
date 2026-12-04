@@ -10,7 +10,7 @@ import {
 
 export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpenLoginModal, onOpenReportsModal, onOpenPrivacyModal, onOpenAdminGPs }) {
   const { t, i18n } = useTranslation();
-  const { user, demoUsers, loginAsRole, isOfficerOrAdmin, activeGp, allowedGps, publicGps, switchActiveGp } = useAuth();
+  const { user, demoUsers, loginAsRole, isOfficerOrAdmin, isHigherRole, activeGp, allowedGps, publicGps, switchActiveGp } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
   const [roleModalOpen, setRoleModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -47,8 +47,16 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
   const getRoleBadgeColor = (role) => {
     switch (role) {
       case 'panchayat_officer':
+      case 'gp_officer':
         return 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300 border-purple-300';
+      case 'block_officer':
+        return 'bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-300 border-teal-300';
+      case 'district_officer':
+        return 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300 border-indigo-300';
+      case 'state_admin':
+        return 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/40 dark:text-cyan-300 border-cyan-300';
       case 'admin':
+      case 'super_admin':
         return 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300 border-rose-300';
       case 'field_worker':
         return 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 border-amber-300';
@@ -87,7 +95,7 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
 
           {/* Controls: GP Switcher, Audio Read-Aloud, Language, Role, Dark Mode */}
           <div className="flex items-center space-x-1 sm:space-x-2.5">
-            {gpChoices.length > 1 && (
+            {gpChoices.length > 1 && !isHigherRole && (
               <select
                 data-testid="gp-switcher"
                 aria-label="Switch Gram Panchayat"
@@ -104,7 +112,7 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
               </select>
             )}
 
-            {user?.role === 'admin' && onOpenAdminGPs && (
+            {(user?.role === 'admin' || user?.role === 'super_admin') && onOpenAdminGPs && (
               <button
                 data-testid="admin-gp-console-btn"
                 onClick={onOpenAdminGPs}

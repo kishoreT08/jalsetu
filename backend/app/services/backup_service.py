@@ -34,7 +34,8 @@ from app.models.models import (
     BillingReminderLog, TaskNotification, FeederChannel, BlockageReport,
     WaterQualityAlert, WaterTestingReminder, DailySupplyVerification,
     WaterLevelLog, RainfallConfig, AssistantNote, AIPendingAction,
-    PublicBuilding, WaterBudgetApproval, AIFeedback
+    PublicBuilding, WaterBudgetApproval, AIFeedback,
+    GPTheme4Summary, HierarchyRollupSummary, GPScoreSnapshot
 )
 from app.services.audit_service import log_audit_event
 
@@ -86,6 +87,9 @@ ORDERED_MODELS = [
     WaterBudgetApproval,
     AIFeedback,
     AuditLog,
+    GPTheme4Summary,
+    HierarchyRollupSummary,
+    GPScoreSnapshot,
 ]
 
 

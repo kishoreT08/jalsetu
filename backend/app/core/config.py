@@ -65,6 +65,11 @@ class Settings(BaseSettings):
     AI_MAX_INPUT_CHARS: int = int(os.getenv("AI_MAX_INPUT_CHARS", "2000"))
     AI_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("AI_RATE_LIMIT_PER_MINUTE", "20"))
 
+    # Phase M2: Roll-Up Fair Comparison & Scheduled Summary Config
+    STALE_GP_THRESHOLD_DAYS: int = int(os.getenv("STALE_GP_THRESHOLD_DAYS", "30"))
+    MANDATORY_INDICATOR_CODES: List[str] = ["IND_02", "IND_05", "IND_07"]
+    ROLLUP_REFRESH_INTERVAL_SECONDS: int = int(os.getenv("ROLLUP_REFRESH_INTERVAL_SECONDS", "900"))
+
     class Config:
         env_file = ".env"
         case_sensitive = True

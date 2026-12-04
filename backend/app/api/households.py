@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models.models import Household, User, UserRole, WaterSource
 from app.schemas.schemas import HouseholdResponse, HouseholdCreate
-from app.api.deps import get_current_user_optional, require_roles
+from app.api.deps import get_current_user_optional, require_roles, forbid_higher_role_household_pii
 from app.core.tenant import (
     TenantContext, get_tenant_context, require_authenticated_tenant,
     scoped_query, get_scoped_or_404, resolve_household_in_gp, generate_house_id
@@ -38,6 +38,7 @@ def get_households(
     - Resident & Public view: House IDs shown, resident names strictly masked.
     - Panchayat Officers & Admins: Full resident names visible for administrative verification.
     """
+    forbid_higher_role_household_pii(current_user)
     query = scoped_query(db, Household, tenant.gp_id)
     if ward_no:
         query = query.filter(Household.ward_no == ward_no)
@@ -81,6 +82,7 @@ def get_household_by_id(
     tenant: TenantContext = Depends(get_tenant_context),
     current_user: Optional[User] = Depends(get_current_user_optional)
 ):
+    forbid_higher_role_household_pii(current_user)
     h = resolve_household_in_gp(db, tenant.gp_id, house_id)
     if not h:
         raise HTTPException(status_code=404, detail=f"Household with ID {house_id} not found")
