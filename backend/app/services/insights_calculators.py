@@ -735,6 +735,7 @@ def build_indicator_advice(
     )
 
     return scrub_pii({
+        "gp_id": gp_id,
         "label": "AI suggestion, verify",
         "indicator_code": ind.code,
         "indicator_name": ind.name_en,

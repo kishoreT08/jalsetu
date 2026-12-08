@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from app.core.sanitization import sanitize_text
-from app.core.tenant import resolve_household_in_gp
+from app.core.tenant import resolve_household_in_gp, resolve_user_scope
 from app.models.models import (
     Indicator, IndicatorDataPoint, Household, WaterSource, WaterBody,
     WaterLevelLog, Task, Meeting, MeetingDecision, RainfallConfig,
@@ -29,6 +29,7 @@ from app.services.domain_actions import (
     resolve_indicator, resolve_water_asset, compute_indicator_preview,
     normalize_tap_status, DomainValidationError
 )
+from app.services.rollup_service import query_scoped_rollup_dashboard
 
 PENDING_EXPIRY_MINUTES = 15
 
@@ -73,7 +74,7 @@ def _mask_role_or_label(person_text: Optional[str]) -> str:
 TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "get_scorecard",
-        "description": "Read the overall PAI Theme 4 scorecard, composite score, star rating, and indicator summary for Karasangal Gram Panchayat.",
+        "description": "Read the overall PAI Theme 4 scorecard, composite score, star rating, and indicator summary for the user's active Gram Panchayat.",
         "input_schema": {
             "type": "object",
             "properties": {},
@@ -181,7 +182,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "house_id": {"type": "string", "description": "House ID (e.g. KAR-W03-H026)."},
+                "house_id": {"type": "string", "description": "House ID (e.g. GP-W03-H026)."},
                 "status": {"type": "string", "description": "One of: functional, non_functional, no_connection."},
                 "supply_hours": {"type": "number", "description": "Daily supply hours (0 to 24)."}
             },
@@ -240,9 +241,43 @@ WRITE_TOOL_NAMES = {
     "propose_add_note",
 }
 
+OVERSIGHT_ROLES = {
+    UserRole.BLOCK_OFFICER.value,
+    UserRole.DISTRICT_OFFICER.value,
+    UserRole.STATE_ADMIN.value,
+}
+
+OVERSIGHT_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
+    {
+        "name": "get_scope_rollup_summary",
+        "description": "AGGREGATE-ONLY: Read precomputed Theme 4 roll-up summary across all Gram Panchayats in the user's Block, District, or State scope (zero household PII).",
+        "input_schema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "get_scope_gp_ranking",
+        "description": "AGGREGATE-ONLY: Read ranked list of Gram Panchayats in the user's administrative scope with scores, completeness, stale (>30d), and mandatory Priority A flags.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "filter_status": {"type": "string", "description": "Optional filter: all, priority_a_mandatory, stale, no_data, reporting."}
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "get_scope_weakest_indicators",
+        "description": "AGGREGATE-ONLY: Read the most common weak Theme 4 indicators across Gram Panchayats in the user's Block, District, or State scope.",
+        "input_schema": {"type": "object", "properties": {}, "required": []},
+    },
+]
+
+OVERSIGHT_TOOL_NAMES = {t["name"] for t in OVERSIGHT_TOOL_DEFINITIONS}
+
 
 def get_allowed_tools_for_role(role: str) -> List[Dict[str, Any]]:
     """Returns tool definitions appropriate for the server-verified user role."""
+    if role in OVERSIGHT_ROLES:
+        return OVERSIGHT_TOOL_DEFINITIONS
     if role == UserRole.RESIDENT.value:
         return [t for t in TOOL_DEFINITIONS if t["name"] not in WRITE_TOOL_NAMES]
     if role == UserRole.FIELD_WORKER.value:
@@ -472,7 +507,7 @@ def tool_get_open_tasks(db: Session, gp_id: int = 1) -> Dict[str, Any]:
         .all()
     )
     indicators = {i.id: i for i in db.query(Indicator).all()}
-    users = {u.id: u for u in db.query(User).all()}
+    users = {u.id: u for u in db.query(User).filter(User.gp_id == gp_id).all()}
     today = date.today()
 
     return scrub_pii({
@@ -655,6 +690,71 @@ def _save_pending_action(
     })
 
 
+# ---------------------------------------------------------
+# Aggregate-Only Oversight Roll-Up Tools (No Household PII)
+# ---------------------------------------------------------
+def tool_get_scope_rollup_summary(db: Session, current_user: User) -> Dict[str, Any]:
+    """Returns aggregate Theme 4 summary strictly within the oversight user's server scope."""
+    scope = resolve_user_scope(db, current_user)
+    dash = query_scoped_rollup_dashboard(
+        db=db,
+        caller_scope_level=scope["scope_level"],
+        caller_scope_id=scope["scope_id"],
+        page=1,
+        page_size=25,
+    )
+    return scrub_pii({
+        "privacy_mode": "aggregate_only_zero_household_pii",
+        "scope": dash["scope"],
+        "child_units": dash["child_units"],
+        "weakest_indicators": dash["weakest_indicators"],
+        "indicator_averages": dash["indicator_averages"],
+    })
+
+
+def tool_get_scope_gp_ranking(
+    db: Session,
+    current_user: User,
+    filter_status: str = "all",
+    limit: int = 20,
+) -> Dict[str, Any]:
+    """Returns child GP aggregate scores & reporting flags strictly within oversight scope."""
+    scope = resolve_user_scope(db, current_user)
+    dash = query_scoped_rollup_dashboard(
+        db=db,
+        caller_scope_level=scope["scope_level"],
+        caller_scope_id=scope["scope_id"],
+        page=1,
+        page_size=min(max(1, int(limit or 20)), 50),
+        filter_status=filter_status or "all",
+    )
+    return scrub_pii({
+        "privacy_mode": "aggregate_only_zero_household_pii",
+        "scope": dash["scope"],
+        "pagination": dash["pagination"],
+        "gps": dash["gps"],
+    })
+
+
+def tool_get_scope_weakest_indicators(db: Session, current_user: User) -> Dict[str, Any]:
+    """Returns weakest Theme 4 indicators across the officer's administrative scope."""
+    scope = resolve_user_scope(db, current_user)
+    dash = query_scoped_rollup_dashboard(
+        db=db,
+        caller_scope_level=scope["scope_level"],
+        caller_scope_id=scope["scope_id"],
+        page=1,
+        page_size=10,
+    )
+    return scrub_pii({
+        "privacy_mode": "aggregate_only_zero_household_pii",
+        "scope_name": dash["scope"].get("scope_name"),
+        "scope_level": dash["scope"].get("scope_level"),
+        "weakest_indicators": dash["weakest_indicators"],
+        "indicator_averages": dash["indicator_averages"],
+    })
+
+
 def execute_ai_tool(
     db: Session,
     tool_name: str,
@@ -665,11 +765,46 @@ def execute_ai_tool(
     proposed_actions_collector: Optional[List[Dict[str, Any]]] = None,
     gp_id: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Executes one read or propose-only AI tool under strict GP scoping, RBAC, and PII scrubbing."""
+    """Executes one read or propose-only AI tool under strict GP/scope isolation, RBAC, and PII scrubbing."""
     args = tool_args or {}
     effective_gp_id = gp_id or getattr(current_user, "gp_id", None) or 1
 
-    # Read tools
+    # Higher-level oversight roles are strictly restricted to aggregate-only roll-up tools
+    if current_user.role in OVERSIGHT_ROLES:
+        if tool_name not in OVERSIGHT_TOOL_NAMES:
+            log_audit_event(
+                db=db,
+                action="AI_OVERSIGHT_TOOL_REFUSED",
+                entity_type="AIAssistant",
+                entity_id=tool_name,
+                old_values=None,
+                new_values={
+                    "source": "ai_assistant",
+                    "user": current_user.username,
+                    "role": current_user.role,
+                    "tool_name": tool_name,
+                    "original_message": sanitize_text(original_message[:500]),
+                    "reason": "Oversight roles use aggregate-only tools (no household-level or GP mutation tools).",
+                },
+                performed_by=current_user,
+                ip_address=ip_address,
+                gp_id=effective_gp_id,
+            )
+            return {
+                "error": (
+                    f"Permission denied: Role '{current_user.role}' is restricted to aggregate-only "
+                    "block/district/state roll-up tools and cannot access household-level or write tools."
+                ),
+                "permission_denied": True,
+            }
+        if tool_name == "get_scope_rollup_summary":
+            return tool_get_scope_rollup_summary(db, current_user)
+        if tool_name == "get_scope_gp_ranking":
+            return tool_get_scope_gp_ranking(db, current_user, filter_status=str(args.get("filter_status") or "all"))
+        if tool_name == "get_scope_weakest_indicators":
+            return tool_get_scope_weakest_indicators(db, current_user)
+
+    # Read tools (strictly scoped to session gp_id)
     if tool_name == "get_scorecard":
         return tool_get_scorecard(db, gp_id=effective_gp_id)
     if tool_name == "get_indicator":

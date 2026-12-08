@@ -119,6 +119,16 @@ def root():
 def health_check():
     return {"status": "ok"}
 
+
+@app.get(f"{settings.API_V1_STR}/health/metrics")
+def v1_health_metrics():
+    from app.api.reports import api_health_metrics
+    db = SessionLocal()
+    try:
+        return api_health_metrics(db=db)
+    finally:
+        db.close()
+
 @app.get("/api/v1/health")
 def api_v1_health_check():
     return {"status": "ok", "app": "JalSetu", "version": settings.VERSION}

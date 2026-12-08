@@ -2,7 +2,7 @@ from datetime import datetime, timezone, time, date
 import enum
 from sqlalchemy import (
     Column, Integer, String, Float, Boolean, DateTime, Date, Time,
-    ForeignKey, Text, JSON, UniqueConstraint
+    ForeignKey, Text, JSON, UniqueConstraint, Index
 )
 from sqlalchemy.orm import relationship
 from app.core.database import Base
@@ -201,7 +201,10 @@ class WaterBody(Base):
 # ----------------------------------------------------
 class Household(Base):
     __tablename__ = "households"
-    __table_args__ = (UniqueConstraint("gp_id", "house_id", name="uq_household_gp_house_id"),)
+    __table_args__ = (
+        UniqueConstraint("gp_id", "house_id", name="uq_household_gp_house_id"),
+        Index("ix_households_gp_ward", "gp_id", "ward_no"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
@@ -304,6 +307,7 @@ class IndicatorStatusLog(Base):
 # ----------------------------------------------------
 class Task(Base):
     __tablename__ = "tasks"
+    __table_args__ = (Index("ix_tasks_gp_status_due", "gp_id", "status", "due_date"),)
 
     id = Column(Integer, primary_key=True, index=True)
     gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
@@ -339,6 +343,7 @@ class Task(Base):
 # ----------------------------------------------------
 class Evidence(Base):
     __tablename__ = "evidence"
+    __table_args__ = (Index("ix_evidence_gp_indicator", "gp_id", "indicator_id"),)
 
     id = Column(Integer, primary_key=True, index=True)
     gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
@@ -537,6 +542,7 @@ class SupplyCheck(Base):
 # ----------------------------------------------------
 class AuditLog(Base):
     __tablename__ = "audit_log"
+    __table_args__ = (Index("ix_audit_gp_timestamp", "gp_id", "timestamp"),)
 
     id = Column(Integer, primary_key=True, index=True)
     gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
@@ -576,7 +582,10 @@ class WaterTariffConfig(Base):
 # ----------------------------------------------------
 class HouseholdWaterBill(Base):
     __tablename__ = "household_water_bills"
-    __table_args__ = (UniqueConstraint("gp_id", "bill_number", name="uq_hh_bill_gp_number"),)
+    __table_args__ = (
+        UniqueConstraint("gp_id", "bill_number", name="uq_hh_bill_gp_number"),
+        Index("ix_hh_bills_gp_status_period", "gp_id", "status", "billing_year", "billing_month"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
@@ -891,6 +900,7 @@ class AssistantNote(Base):
 # ----------------------------------------------------
 class AIPendingAction(Base):
     __tablename__ = "ai_pending_actions"
+    __table_args__ = (Index("ix_ai_pending_gp_user_status", "gp_id", "user_id", "status"),)
 
     id = Column(String(36), primary_key=True, index=True)  # UUID string
     gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
@@ -988,6 +998,7 @@ class AIFeedback(Base):
 # ----------------------------------------------------
 class StoredFile(Base):
     __tablename__ = "stored_files"
+    __table_args__ = (Index("ix_stored_files_gp_key", "gp_id", "file_key"),)
 
     id = Column(Integer, primary_key=True, index=True)
     gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True)

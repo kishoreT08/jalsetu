@@ -7,19 +7,24 @@ Multi-Panchayat Admin Management API (/api/v1/admin/...):
 """
 
 import re
+import time
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.rate_limiter import rate_limiter
 from app.core.security import get_password_hash
+from app.core.tenant_cache import tenant_cache
 from app.api.deps import require_roles
 from app.models.models import (
     State, District, Block, GramPanchayat, User, UserGPAccess,
-    Household, WaterSource, WaterBody, Task, UserRole
+    Household, WaterSource, WaterBody, Task, UserRole,
+    GPTheme4Summary, HierarchyRollupSummary, DataImportBatch,
 )
 from app.services.audit_service import log_audit_event
+from app.services.backup_service import list_backups
 
 router = APIRouter()
 
@@ -179,10 +184,12 @@ def create_block(
 
 @router.get("/gps")
 def list_all_gps_admin(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=500),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ) -> List[Dict[str, Any]]:
-    gps = db.query(GramPanchayat).order_by(GramPanchayat.id.asc()).all()
+    gps = db.query(GramPanchayat).order_by(GramPanchayat.id.asc()).offset(skip).limit(limit).all()
     results = []
     for g in gps:
         results.append({
@@ -425,4 +432,46 @@ def assign_user_to_gps(
         "role": user.role,
         "default_gp_id": user.gp_id,
         "assigned_gp_ids": list(dict.fromkeys(payload.gp_ids)),
+    }
+
+
+@router.get("/ops-status")
+def get_admin_ops_status(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "super_admin", "state_admin"])),
+) -> Dict[str, Any]:
+    """Operational monitoring dashboard: DB latency, GP statuses, rollup timestamps, backups, cache & rate limits."""
+    t0 = time.perf_counter()
+    total_gps = db.query(GramPanchayat).count()
+    approved_gps = db.query(GramPanchayat).filter(GramPanchayat.status == "approved").count()
+    pending_gps = db.query(GramPanchayat).filter(GramPanchayat.status == "pending").count()
+    suspended_gps = db.query(GramPanchayat).filter(GramPanchayat.status == "suspended").count()
+    summary_gps = db.query(GPTheme4Summary).count()
+    imports_count = db.query(DataImportBatch).count()
+    latest_hier = (
+        db.query(HierarchyRollupSummary)
+        .order_by(HierarchyRollupSummary.computed_at.desc())
+        .first()
+    )
+    db_latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+    backups = list_backups()
+
+    return {
+        "status": "healthy",
+        "db_latency_ms": db_latency_ms,
+        "gram_panchayats": {
+            "total": total_gps,
+            "approved": approved_gps,
+            "pending": pending_gps,
+            "suspended": suspended_gps,
+        },
+        "rollups": {
+            "precomputed_gp_rows": summary_gps,
+            "last_refreshed_at": latest_hier.computed_at.isoformat() if latest_hier and latest_hier.computed_at else None,
+        },
+        "import_batches_total": imports_count,
+        "backups_available": len(backups),
+        "latest_backup": backups[0] if backups else None,
+        "rate_limiter": rate_limiter.get_metrics(),
+        "tenant_cache": tenant_cache.stats(),
     }

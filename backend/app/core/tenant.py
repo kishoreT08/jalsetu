@@ -191,8 +191,8 @@ def _extract_token_gp_id(token: Optional[str]) -> Optional[int]:
         return None
 
 
-def _check_client_gp_mismatch(request: Request, active_gp_id: int) -> None:
-    """Fails closed with 403 if caller tries to pass another GP ID in query or header."""
+def _check_client_gp_mismatch(request: Request, active_gp_id: int, active_lgd_code: Optional[str] = None) -> None:
+    """Fails closed with 403 if caller tries to pass another GP ID or LGD code in query or header."""
     raw_q = request.query_params.get("gp_id") or request.headers.get("X-GP-ID")
     if raw_q is not None and str(raw_q).strip() != "":
         try:
@@ -203,6 +203,13 @@ def _check_client_gp_mismatch(request: Request, active_gp_id: int) -> None:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Cross-tenant access forbidden: requested gp_id does not match your authenticated GP scope.",
+            )
+    raw_lgd = request.query_params.get("lgd_code") or request.headers.get("X-GP-LGD")
+    if raw_lgd is not None and str(raw_lgd).strip() != "" and active_lgd_code:
+        if str(raw_lgd).strip() != str(active_lgd_code).strip():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cross-tenant access forbidden: requested LGD code does not match your authenticated GP scope.",
             )
 
 
@@ -231,10 +238,10 @@ def get_tenant_context(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Token GP scope is not authorized for this account.",
             )
-        _check_client_gp_mismatch(request, active_gp_id)
         gp = db.query(GramPanchayat).filter(GramPanchayat.id == active_gp_id).first()
         if not gp:
             raise HTTPException(status_code=404, detail="Assigned Gram Panchayat not found.")
+        _check_client_gp_mismatch(request, active_gp_id, gp.lgd_code)
         if gp.status == "pending":
             raise HTTPException(
                 status_code=403,
@@ -281,10 +288,10 @@ def require_authenticated_tenant(
     active_gp_id = token_gp_id if token_gp_id in allowed else allowed[0]
     if token_gp_id is not None and token_gp_id not in allowed:
         raise HTTPException(status_code=403, detail="Token GP scope is not authorized for this account.")
-    _check_client_gp_mismatch(request, active_gp_id)
     gp = db.query(GramPanchayat).filter(GramPanchayat.id == active_gp_id).first()
     if not gp:
         raise HTTPException(status_code=404, detail="Assigned Gram Panchayat not found.")
+    _check_client_gp_mismatch(request, active_gp_id, gp.lgd_code)
     if gp.status == "pending":
         raise HTTPException(
             status_code=403,

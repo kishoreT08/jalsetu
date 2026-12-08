@@ -1507,6 +1507,24 @@ def seed():
             "stale_days_ago": 45,
             "ind_ratios": {1: (620, 880), 2: (410, 880), 3: (3, 8), 4: (2, 4), 5: (4, 8), 6: (48, 100), 7: False, 8: True, 9: False, 10: True},
         },
+        {
+            "block": blk_kundrathur,
+            "block_name": "Kundrathur",
+            "district_name": "Kancheepuram",
+            "state_name": "Tamil Nadu",
+            "name": "Kavanoor Gram Panchayat (Sample Data)",
+            "lgd_code": "224162",
+            "gp_code": "KVN",
+            "pincode": "601301",
+            "population": 3450,
+            "households_count": 790,
+            "total_wards": 4,
+            "lat": 12.8810,
+            "lon": 80.0120,
+            "languages": ["en", "ta"],
+            "rainfall_mm": 1220.0,
+            "ind_ratios": {1: (740, 790), 2: (680, 790), 3: (7, 9), 4: (4, 5), 5: (8, 9), 6: (81, 100), 7: True, 8: True, 9: True, 10: True},
+        },
     ]
 
     sample_gps = []

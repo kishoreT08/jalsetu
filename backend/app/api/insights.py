@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.sanitization import sanitize_text
+from app.core.tenant_cache import tenant_cache
 from app.api.deps import get_current_user, require_roles
 from app.core.tenant import (
     TenantContext, get_tenant_context, require_authenticated_tenant,
@@ -116,7 +117,12 @@ def get_indicator_advisor(
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
 ):
-    """Returns playbook-grounded indicator advice with deterministic gap tiers and data_used."""
+    """Returns playbook-grounded indicator advice with deterministic gap tiers and tenant-scoped cache."""
+    partition = tenant_cache.gp_partition(tenant.gp_id)
+    cache_key = f"{indicator_ref}:{priority_a_max}:{priority_b_max}"
+    cached = tenant_cache.get(partition, "indicator_advisor", cache_key)
+    if cached is not None:
+        return cached
     try:
         advice = build_indicator_advice(
             db, indicator_ref, gp_id=tenant.gp_id,
@@ -124,7 +130,9 @@ def get_indicator_advisor(
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    return _polish_summary_with_ai_if_configured(advice)
+    result = _polish_summary_with_ai_if_configured(advice)
+    tenant_cache.set(partition, "indicator_advisor", cache_key, result, ttl_seconds=120)
+    return result
 
 
 @router.post("/indicator-advisor/{indicator_ref}/propose-tasks")

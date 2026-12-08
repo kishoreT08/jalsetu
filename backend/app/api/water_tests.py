@@ -200,6 +200,8 @@ def get_sources_testing_status(
 @router.get("", response_model=List[FtkTestResponse])
 def get_water_tests(
     source_id: Optional[int] = Query(None),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
 ):
@@ -208,7 +210,7 @@ def get_water_tests(
     if source_id:
         query = query.filter(FtkTest.source_id == source_id)
 
-    tests = query.order_by(FtkTest.test_date.desc()).limit(100).all()
+    tests = query.order_by(FtkTest.test_date.desc()).offset(skip).limit(limit).all()
     results = []
     for t in tests:
         src = scoped_query(db, WaterSource, tenant.gp_id).filter(WaterSource.id == t.source_id).first()

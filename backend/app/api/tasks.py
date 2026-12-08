@@ -95,6 +95,8 @@ def get_tasks(
     assigned_to_id: Optional[int] = Query(None, description="Filter by assignee user ID"),
     priority: Optional[str] = Query(None, description="Filter by priority"),
     overdue_only: Optional[bool] = Query(False, description="Filter overdue tasks"),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=1000),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
 ):
@@ -119,7 +121,7 @@ def get_tasks(
     if priority:
         query = query.filter(Task.priority == priority)
 
-    tasks = query.order_by(desc(Task.created_at)).all()
+    tasks = query.order_by(desc(Task.created_at)).offset(skip).limit(limit).all()
 
     results = []
     for t in tasks:

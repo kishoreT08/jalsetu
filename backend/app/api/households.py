@@ -28,6 +28,8 @@ def mask_name(name: str) -> str:
 def get_households(
     ward_no: Optional[int] = Query(None, description="Filter by Ward number"),
     search: Optional[str] = Query(None, description="Search by House ID"),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(500, ge=1, le=2000),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
     current_user: Optional[User] = Depends(get_current_user_optional)
@@ -48,7 +50,7 @@ def get_households(
             (Household.legacy_house_id.ilike(f"%{search}%"))
         )
 
-    households = query.order_by(Household.ward_no, Household.house_id).all()
+    households = query.order_by(Household.ward_no, Household.house_id).offset(skip).limit(limit).all()
     
     can_view_names = current_user is not None and current_user.role in [
         UserRole.PANCHAYAT_OFFICER.value,

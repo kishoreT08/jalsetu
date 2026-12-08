@@ -107,6 +107,8 @@ def get_grievances(
     status: Optional[str] = Query(None, description="Filter by status"),
     ward_no: Optional[int] = Query(None, description="Filter by ward"),
     category: Optional[str] = Query(None, description="Filter by category"),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=1000),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
     current_user: Optional[User] = Depends(get_current_user_optional),
@@ -120,7 +122,7 @@ def get_grievances(
         query = query.filter(Complaint.ward_no == ward_no)
     if category:
         query = query.filter(Complaint.category == category)
-    complaints = query.order_by(Complaint.created_at.desc()).all()
+    complaints = query.order_by(Complaint.created_at.desc()).offset(skip).limit(limit).all()
     return [complaint_to_response(c) for c in complaints]
 
 @router.post("", response_model=ComplaintResponse)

@@ -262,6 +262,8 @@ def get_bills(
     billing_month: Optional[int] = Query(None),
     billing_year: Optional[int] = Query(None),
     house_id: Optional[str] = Query(None),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(500, ge=1, le=2000),
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
     tenant: TenantContext = Depends(get_tenant_context),
@@ -296,7 +298,7 @@ def get_bills(
             )
         )
 
-    bills = query.order_by(desc(HouseholdWaterBill.id)).all()
+    bills = query.order_by(desc(HouseholdWaterBill.id)).offset(skip).limit(limit).all()
 
     results = []
     for b in bills:

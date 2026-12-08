@@ -81,6 +81,11 @@ def recalculate_gp_metrics(db: Session, gp_id: int = 1):
 
     db.commit()
     try:
+        from app.core.tenant_cache import tenant_cache
+        tenant_cache.invalidate_gp(gp_id)
+    except Exception:
+        pass
+    try:
         from app.services.rollup_service import refresh_gp_summary_and_ancestors
         refresh_gp_summary_and_ancestors(db, gp_id)
     except Exception:

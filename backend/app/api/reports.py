@@ -147,6 +147,37 @@ def api_health(db: Session = Depends(get_db)):
     gp_count = db.query(GramPanchayat).count()
     return {"status": "ok", "version": "1.0.0", "db_connected": True, "gp_configured": gp_count > 0}
 
+
+@router.get("/health/metrics")
+def api_health_metrics(db: Session = Depends(get_db)):
+    """Lightweight operational monitoring metrics (no tenant PII)."""
+    import time
+    from app.core.rate_limiter import rate_limiter
+    from app.core.tenant_cache import tenant_cache
+    from app.models.models import GPTheme4Summary, HierarchyRollupSummary
+
+    t0 = time.perf_counter()
+    gp_count = db.query(GramPanchayat).count()
+    approved_gp_count = db.query(GramPanchayat).filter(GramPanchayat.status == "approved").count()
+    summary_count = db.query(GPTheme4Summary).count()
+    latest_rollup = (
+        db.query(HierarchyRollupSummary)
+        .order_by(HierarchyRollupSummary.computed_at.desc())
+        .first()
+    )
+    db_latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+    return {
+        "status": "ok",
+        "db_connected": True,
+        "db_latency_ms": db_latency_ms,
+        "gp_total": gp_count,
+        "gp_approved": approved_gp_count,
+        "rollup_summaries_count": summary_count,
+        "last_rollup_computed_at": latest_rollup.computed_at.isoformat() if latest_rollup and latest_rollup.computed_at else None,
+        "rate_limiter": rate_limiter.get_metrics(),
+        "tenant_cache": tenant_cache.stats(),
+    }
+
 @router.get("/panchayat", response_model=GramPanchayatResponse)
 def get_panchayat_details(
     tenant: TenantContext = Depends(get_tenant_context),

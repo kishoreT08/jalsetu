@@ -328,6 +328,8 @@ class EvidenceResponse(BaseModel):
     title: str
     evidence_type: str
     file_url: str
+    signed_url: Optional[str] = None
+    storage_prefix: Optional[str] = None
     file_size_kb: int
     latitude: Optional[float] = None
     longitude: Optional[float] = None

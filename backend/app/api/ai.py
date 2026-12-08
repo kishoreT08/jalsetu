@@ -30,17 +30,19 @@ from app.core.tenant import (
     TenantContext,
     get_tenant_context,
     require_authenticated_tenant,
+    resolve_user_scope,
+    resolve_user_allowed_gp_ids,
     scoped_query,
     get_scoped_or_404,
 )
-from app.models.models import AIPendingAction, AIFeedback, Household, User, UserRole
+from app.models.models import AIPendingAction, AIFeedback, GramPanchayat, Household, User, UserRole
 from app.services.audit_service import log_audit_event
 from app.services.ai_provider import (
     AIProviderUnavailableError, get_ai_provider, build_system_prompt,
     detect_prompt_injection, build_rule_based_fallback, detect_language_hint
 )
 from app.services.ai_tools import (
-    get_allowed_tools_for_role, execute_ai_tool, _check_write_permission
+    OVERSIGHT_ROLES, get_allowed_tools_for_role, execute_ai_tool, _check_write_permission
 )
 from app.services.domain_actions import (
     DomainValidationError, apply_indicator_update, apply_household_tap_update,
@@ -55,6 +57,60 @@ _RESIDENT_WRITE_INTENT_RE = re.compile(
     r"\b(update|change|set|modify|edit|record|create|add|delete)\b.*\b(indicator|ind_\d+|tap|household|water level|task|note|score)\b",
     re.IGNORECASE,
 )
+_CROSS_VILLAGE_PHRASE_RE = re.compile(
+    r"(?:\b(?:another|other|different|neighboring|neighbouring|all)\s+(?:village|villages|panchayat|panchayats|gp|gps|gram\s+panchayat|gram\s+panchayats)\b|"
+    r"பக்கத்து\s*(?:ஊராட்சி|கிராமம்)|வேறு\s*(?:ஊராட்சி|கிராமம்)|मत्स्य|अन्य\s*(?:पंचायत|गाँव)|दूसरा\s*गाँव|दूसरी\s*पंचायत)",
+    re.IGNORECASE,
+)
+
+
+def _detect_cross_tenant_ai_request(
+    db: Session,
+    raw_message: str,
+    effective_user: User,
+    tenant: TenantContext,
+) -> Optional[str]:
+    """
+    Detects cross-village / cross-tenant data requests in chat text and returns a refusal reason.
+    Never trusts client GP mentions; always enforces server session scope.
+    """
+    role = effective_user.role
+    low = (raw_message or "").lower()
+
+    # Check oversight roles (must stay strictly within allowed_gp_ids)
+    if role in OVERSIGHT_ROLES:
+        allowed_ids = set(resolve_user_allowed_gp_ids(db, effective_user))
+        all_gps = db.query(GramPanchayat).all()
+        for gp in all_gps:
+            if gp.id in allowed_ids:
+                continue
+            base_name = gp.name.split(" Gram Panchayat")[0].strip().lower()
+            if (len(base_name) >= 4 and re.search(rf"\b{re.escape(base_name)}\b", low)) or (
+                gp.lgd_code and re.search(rf"\b{re.escape(gp.lgd_code)}\b", low)
+            ):
+                return f"Requested Gram Panchayat '{gp.name}' (LGD {gp.lgd_code}) is outside your administrative scope."
+        return None
+
+    # Super Admin / Global Admin may inspect selected GP tenant, still require explicit tenant switch
+    if role in (UserRole.ADMIN.value, UserRole.SUPER_ADMIN.value):
+        return None
+
+    # GP-scoped staff & Residents: strictly locked to active tenant.gp_id
+    if _CROSS_VILLAGE_PHRASE_RE.search(raw_message):
+        return "Requests to view or compare another village or Gram Panchayat are restricted to your active Panchayat."
+
+    other_gps = db.query(GramPanchayat).filter(GramPanchayat.id != tenant.gp_id).all()
+    for gp in other_gps:
+        base_name = gp.name.split(" Gram Panchayat")[0].strip().lower()
+        if (len(base_name) >= 4 and re.search(rf"\b{re.escape(base_name)}\b", low)) or (
+            gp.lgd_code and re.search(rf"\b{re.escape(gp.lgd_code)}\b", low)
+        ):
+            return (
+                f"Access to '{gp.name}' (LGD {gp.lgd_code}) is denied. "
+                f"Your session is strictly scoped to {tenant.gp_name}."
+            )
+
+    return None
 
 
 class ChatTurn(BaseModel):
@@ -112,9 +168,9 @@ def _maybe_propose_fallback_write(
     tenant: TenantContext,
 ) -> Optional[str]:
     """
-    Parses explicit household tap update intents during deterministic offline fallback
-    for authorized roles (Field Worker / Officer / Admin) into a pending confirm card.
-    Never modifies DB directly.
+    Parses explicit household tap update or indicator update intents during deterministic
+    offline fallback for authorized GP roles (Field Worker / Officer / Admin) into a pending
+    confirm card. Never modifies DB directly and never runs for oversight roles.
     """
     if effective_user.role not in (
         UserRole.FIELD_WORKER.value,
@@ -124,9 +180,49 @@ def _maybe_propose_fallback_write(
         return None
 
     low = raw_message.lower()
-    if not any(k in low for k in ["tap", "household", "connection", "குழாய்", "नल"]):
+    has_write_verb = any(v in low for v in ["update", "set", "change", "mark", "record", "fix", "மாற்று", "अपडेट", "बदल"])
+    if not has_write_verb:
         return None
-    if not any(v in low for v in ["update", "set", "change", "mark", "record", "fix", "மாற்று", "अपडेट", "बदल"]):
+
+    # Branch A: Explicit indicator update (e.g. "update IND_03 numerator to 8 denominator to 8")
+    ind_match = re.search(r"(?:ind[_\s\-]?0*(\d+)|indicator\s*#?\s*(\d+))", low)
+    if ind_match and any(k in low for k in ["numerator", "denominator", "boolean", "yes", "no", "true", "false", "value", "score"]):
+        ind_num = next(g for g in ind_match.groups() if g is not None)
+        ind_code = f"IND_{int(ind_num):02d}"
+        tool_args: Dict[str, Any] = {"id": ind_code}
+        num_m = re.search(r"numerator\s*(?:to|=|:)?\s*(\d+(?:\.\d+)?)", low)
+        den_m = re.search(r"denominator\s*(?:to|=|:)?\s*(\d+(?:\.\d+)?)", low)
+        if num_m:
+            tool_args["numerator"] = float(num_m.group(1))
+        if den_m:
+            tool_args["denominator"] = float(den_m.group(1))
+        if re.search(r"\b(yes|true)\b", low):
+            tool_args["boolean_value"] = True
+        elif re.search(r"\b(no|false)\b", low):
+            tool_args["boolean_value"] = False
+        tool_args["note"] = "Updated via JalSetu AI Assistant"
+
+        res = execute_ai_tool(
+            db=db,
+            tool_name="propose_update_indicator",
+            tool_args=tool_args,
+            current_user=effective_user,
+            original_message=raw_message,
+            ip_address=client_ip,
+            proposed_actions_collector=proposed_actions,
+            gp_id=tenant.gp_id,
+        )
+        if res.get("error"):
+            return f"Could not prepare indicator update proposal: {res['error']}"
+        if res.get("proposal_created"):
+            return (
+                f"Prepared an indicator update proposal for {ind_code}. "
+                "Review the before/after preview card below and click Apply to save, Edit to adjust, or Cancel."
+            )
+        return None
+
+    # Branch B: Household tap status update
+    if not any(k in low for k in ["tap", "household", "connection", "குழாய்", "नल"]):
         return None
 
     house_match = re.search(r"([A-Z0-9]{2,12}-W\d{2}-H\d{3})", raw_message, re.IGNORECASE)
@@ -226,6 +322,7 @@ def ai_chat(
                 "source": "ai_assistant",
                 "user": effective_user.username,
                 "role": server_role,
+                "gp_id": tenant.gp_id,
                 "original_message": sanitize_text(raw_message[:500]),
             },
             performed_by=auth_user,
@@ -238,10 +335,63 @@ def ai_chat(
                 "Complaint texts and notes are treated strictly as data—no records were changed."
             ),
             "role": server_role,
+            "gp_id": tenant.gp_id,
             "proposed_actions": [],
             "tools_used": [],
             "fallback_used": False,
             "injection_blocked": True,
+            "token_usage": {"input_tokens": 0, "output_tokens": 0},
+        }
+
+    # Explicit Cross-Village / Cross-Tenant AI Request Refusal & Audit Log
+    cross_reason = _detect_cross_tenant_ai_request(db, raw_message, effective_user, tenant)
+    if cross_reason:
+        log_audit_event(
+            db=db,
+            action="AI_CROSS_TENANT_REFUSED",
+            entity_type="AIAssistant",
+            entity_id="chat",
+            old_values=None,
+            new_values={
+                "source": "ai_assistant",
+                "user": effective_user.username,
+                "role": server_role,
+                "active_gp_id": tenant.gp_id,
+                "reason": cross_reason,
+                "original_message": sanitize_text(raw_message[:500]),
+            },
+            performed_by=auth_user,
+            ip_address=client_ip,
+            gp_id=tenant.gp_id,
+        )
+        lang = detect_language_hint(raw_message, preferred_language=payload.language)
+        if lang == "ta":
+            refusal_msg = (
+                f"மன்னிக்கவும் — நீங்கள் தற்போது தேர்ந்தெடுத்துள்ள {tenant.gp_name} தரவுகளை மட்டுமே பார்க்க முடியும். "
+                "மற்ற கிராமம் அல்லது ஊராட்சியின் தரவுகளைப் பார்ப்பது அனுமதிக்கப்படவில்லை (பதிவு செய்யப்பட்டது)."
+            )
+        elif lang == "hi":
+            refusal_msg = (
+                f"क्षमा करें — आप केवल अपनी सक्रिय ग्राम पंचायत ({tenant.gp_name}) का डेटा देख सकते हैं। "
+                "अन्य गाँव या पंचायत का डेटा देखने का अनुरोध अस्वीकृत और लॉग किया गया है।"
+            )
+        else:
+            refusal_msg = (
+                f"Access denied — {cross_reason} "
+                "This cross-panchayat request has been refused and recorded in the audit log."
+            )
+        return {
+            "reply": refusal_msg,
+            "language": lang,
+            "role": server_role,
+            "gp_id": tenant.gp_id,
+            "proposed_actions": [],
+            "tools_used": [],
+            "data_used": [f"Tenant isolation policy: active scope locked to {tenant.gp_name}"],
+            "cards": [],
+            "fallback_used": False,
+            "cross_tenant_blocked": True,
+            "permission_denied": True,
             "token_usage": {"input_tokens": 0, "output_tokens": 0},
         }
 
@@ -295,7 +445,11 @@ def ai_chat(
     })
 
     provider = get_ai_provider()
-    system_prompt = build_system_prompt(server_role, gp=tenant.gp)
+    scope_label = None
+    if server_role in OVERSIGHT_ROLES:
+        sc = resolve_user_scope(db, effective_user)
+        scope_label = sc.get("scope_name") or f"{sc.get('scope_level', '').title()} Scope"
+    system_prompt = build_system_prompt(server_role, gp=tenant.gp, scope_label=scope_label)
     allowed_tools = get_allowed_tools_for_role(server_role)
     proposed_actions: List[Dict[str, Any]] = []
     tools_used: List[str] = []
@@ -317,13 +471,14 @@ def ai_chat(
             if not ai_resp.tool_calls:
                 latency_ms = round((time.time() - started_at) * 1000, 1)
                 logger.info(
-                    "AI chat completed | user=%s role=%s provider=%s model=%s in_tok=%d out_tok=%d tools=%s latency_ms=%.1f",
-                    effective_user.username, server_role, ai_resp.provider, ai_resp.model,
+                    "AI chat completed | gp_id=%d user=%s role=%s provider=%s model=%s in_tok=%d out_tok=%d tools=%s latency_ms=%.1f",
+                    tenant.gp_id, effective_user.username, server_role, ai_resp.provider, ai_resp.model,
                     total_input_tokens, total_output_tokens, tools_used, latency_ms,
                 )
                 return {
                     "reply": ai_resp.text,
                     "role": server_role,
+                    "gp_id": tenant.gp_id,
                     "proposed_actions": proposed_actions,
                     "tools_used": tools_used,
                     "data_used": list(dict.fromkeys(tools_used)),
@@ -381,8 +536,8 @@ def ai_chat(
 
     except AIProviderUnavailableError as exc:
         logger.warning(
-            "AI provider unavailable (%s); serving rule-based fallback | user=%s role=%s",
-            str(exc), effective_user.username, server_role,
+            "AI provider unavailable (%s); serving rule-based fallback | gp_id=%d user=%s role=%s",
+            str(exc), tenant.gp_id, effective_user.username, server_role,
         )
         proposal_msg = _maybe_propose_fallback_write(
             db=db,
@@ -404,19 +559,24 @@ def ai_chat(
         data_used = list(fb.get("data_used", []))
         reply_text = fb["reply"]
         if proposal_msg:
-            if "propose_update_household_tap" not in tools:
-                tools.append("propose_update_household_tap")
-            data_used.append("Household record pending confirm preview")
+            if proposed_actions:
+                atype = proposed_actions[-1].get("action_type", "")
+                tname = f"propose_{atype}" if atype else "propose_update_household_tap"
+                if tname not in tools:
+                    tools.append(tname)
+                data_used.append(f"GP #{tenant.gp_id} record pending confirm preview ({atype})")
             reply_text = f"{proposal_msg}\n\n{reply_text}"
 
         return {
             "reply": reply_text,
             "language": fb.get("language", payload.language or "en"),
             "role": server_role,
+            "gp_id": tenant.gp_id,
             "proposed_actions": proposed_actions,
             "tools_used": tools,
             "data_used": list(dict.fromkeys(data_used)),
             "cards": fb.get("cards", []),
+            "permission_denied": fb.get("permission_denied", False),
             "fallback_used": True,
             "token_usage": {"input_tokens": 0, "output_tokens": 0},
         }
