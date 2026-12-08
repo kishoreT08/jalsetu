@@ -306,6 +306,7 @@ export default function App() {
             onSelectIndicator={(m) => setSelectedMetric(m)}
             onOpenDataEntry={(m) => openDataEntry(m)}
             onOpenEvidence={(m) => openEvidenceUpload(m)}
+            onAskAI={(m) => handleAskAI(m)}
             onOpenCreateTask={(m) => {
               setCreateTaskIndicator(m);
               setCreateTaskModalOpen(true);
