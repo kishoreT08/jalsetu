@@ -33,6 +33,7 @@ playwright-report/
 
 # Backups & uploads
 backend/backups/
+backend/storage/
 backups/
 backend/static/evidence/*
 !backend/static/evidence/.gitkeep
