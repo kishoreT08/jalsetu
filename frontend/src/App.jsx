@@ -281,7 +281,7 @@ export default function App() {
               )}
             </div>
 
-            {loading ? (
+            {loading && metrics.length === 0 ? (
               <div className="text-center py-16 text-slate-400">Loading indicators...</div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -297,16 +297,6 @@ export default function App() {
                 ))}
               </div>
             )}
-
-            {/* Inlined Priority Gaps Preview inside Scorecard */}
-            <div className="pt-6 border-t border-slate-200 dark:border-slate-800">
-              <PriorityGapsSection 
-                metrics={metrics}
-                onSelectIndicator={(m) => setSelectedMetric(m)}
-                onOpenDataEntry={(m) => openDataEntry(m)}
-                onOpenEvidence={(m) => openEvidenceUpload(m)}
-              />
-            </div>
           </div>
         )}
 
