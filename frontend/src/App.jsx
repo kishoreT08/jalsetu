@@ -43,7 +43,7 @@ import { API_BASE } from './config';
 
 export default function App() {
   const { t } = useTranslation();
-  const { user, isOfficerOrAdmin, isHigherRole, isOversightUser, canEnterData, canUploadEvidence, activeGp, gpVersion, routeLgdCode } = useAuth();
+  const { user, isOfficerOrAdmin, isHigherRole, isOversightUser, canEnterData, canEnterIndicatorData, canUploadEvidence, activeGp, gpVersion, routeLgdCode } = useAuth();
   
   const [activeTab, setActiveTab] = useState('scorecard');
   const [scoreData, setScoreData] = useState(null);
@@ -270,7 +270,7 @@ export default function App() {
                 </p>
               </div>
 
-              {canEnterData && (
+              {canEnterIndicatorData && (
                 <button
                   onClick={() => openDataEntry(null)}
                   className="hidden sm:inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-900 font-bold text-xs shadow-md transition-all"

@@ -10,7 +10,7 @@ import {
 
 export default function PriorityGapsSection({ metrics, onOpenDataEntry, onOpenEvidence, onOpenCreateTask, onAskAI }) {
   const { t, i18n } = useTranslation();
-  const { canEnterData, canUploadEvidence, isOfficerOrAdmin, activeGp } = useAuth();
+  const { canEnterData, canEnterIndicatorData, canUploadEvidence, isOfficerOrAdmin, activeGp } = useAuth();
   
   const [selectedTier, setSelectedTier] = useState('ALL'); // 'ALL', 'A', 'B', 'C'
   const [adviceByCode, setAdviceByCode] = useState({});
@@ -300,7 +300,7 @@ export default function PriorityGapsSection({ metrics, onOpenDataEntry, onOpenEv
                     <span>{expandedByCode[item.indicator_code] ? 'Hide AI Suggestion' : 'AI Suggestion'}</span>
                   </button>
 
-                  {canEnterData && (
+                  {canEnterIndicatorData && (
                     <button
                       onClick={() => onOpenDataEntry && onOpenDataEntry(item)}
                       className="flex items-center space-x-1 px-3.5 py-2.5 bg-jjm-50 hover:bg-jjm-100 dark:bg-sky-950/40 dark:hover:bg-sky-900/50 text-jjm-700 dark:text-sky-300 font-bold text-xs rounded-xl border border-jjm-200 dark:border-sky-800 transition-colors"

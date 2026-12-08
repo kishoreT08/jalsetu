@@ -604,7 +604,6 @@ def _check_write_permission(
         allowed = True
     elif role == UserRole.FIELD_WORKER.value:
         allowed = tool_name in {
-            "propose_update_indicator",
             "propose_update_household_tap",
             "propose_record_water_level",
             "propose_add_note",

@@ -10,7 +10,7 @@ import {
 
 export default function IndicatorCard({ metric, onSelect, onEnterData, onUploadEvidence, onAskAI }) {
   const { t, i18n } = useTranslation();
-  const { canEnterData, canUploadEvidence } = useAuth();
+  const { canEnterIndicatorData, canUploadEvidence } = useAuth();
 
   const getIndicatorIcon = (code) => {
     switch (code) {
@@ -209,11 +209,12 @@ export default function IndicatorCard({ metric, onSelect, onEnterData, onUploadE
           </div>
         </div>
 
-        {/* Direct Action buttons for Field Worker / Officer + Ask AI for everyone */}
+        {/* Direct Action buttons for Authorities + Evidence + Ask AI for everyone */}
         <div className="flex flex-wrap items-center gap-2 pt-2">
-          {canEnterData && (
+          {canEnterIndicatorData && (
             <button
               type="button"
+              data-testid={`record-data-${metric.indicator_code}`}
               onClick={(e) => {
                 e.stopPropagation();
                 if (onEnterData) onEnterData(metric);

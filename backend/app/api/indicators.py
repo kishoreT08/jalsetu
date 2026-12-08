@@ -159,7 +159,7 @@ def update_indicator_metric(
     payload: IndicatorDataPointUpdate,
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(require_authenticated_tenant),
-    current_user: User = Depends(require_roles(["field_worker", "panchayat_officer", "admin"]))
+    current_user: User = Depends(require_roles(["panchayat_officer", "gp_officer", "admin", "super_admin"]))
 ):
     """Update numerator/denominator or boolean status for an indicator (strictly within session GP)."""
     get_scoped_or_404(db, IndicatorDataPoint, metric_id, tenant.gp_id, label="IndicatorDataPoint")
@@ -218,7 +218,7 @@ def post_indicator_data_entry(
     payload: IndicatorDataPointUpdate,
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(require_authenticated_tenant),
-    current_user: User = Depends(require_roles(["field_worker", "panchayat_officer", "admin"]))
+    current_user: User = Depends(require_roles(["panchayat_officer", "gp_officer", "admin", "super_admin"]))
 ):
     """Direct field worker and officer indicator data entry by code (tenant-scoped)."""
     if not payload.indicator_code:

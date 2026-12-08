@@ -341,7 +341,10 @@ export const AuthProvider = ({ children }) => {
     return () => { cancelled = true; };
   }, [activeGp?.id, activeGp?.status, gpVersion]);
   const canEnterData = Boolean(
-    user && ['field_worker', 'panchayat_officer', 'gp_officer', 'admin'].includes(user.role)
+    user && ['field_worker', 'panchayat_officer', 'gp_officer', 'admin', 'super_admin'].includes(user.role)
+  );
+  const canEnterIndicatorData = Boolean(
+    user && ['panchayat_officer', 'gp_officer', 'admin', 'super_admin'].includes(user.role)
   );
   const canUploadEvidence = Boolean(
     user && ['field_worker', 'panchayat_officer', 'gp_officer', 'admin'].includes(user.role)
@@ -378,6 +381,7 @@ export const AuthProvider = ({ children }) => {
         isFieldWorker,
         isResident,
         canEnterData,
+        canEnterIndicatorData,
         canUploadEvidence,
         canVerifyEvidence,
       }}

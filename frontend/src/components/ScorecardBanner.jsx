@@ -8,7 +8,7 @@ import {
 
 export default function ScorecardBanner({ scoreData, onOpenWeights, onOpenReport, onOpenDataEntry, onOpenEvidence, onOpenOfficialReports }) {
   const { t } = useTranslation();
-  const { isOfficerOrAdmin, canEnterData, canUploadEvidence, activeGp } = useAuth();
+  const { isOfficerOrAdmin, canEnterIndicatorData, canUploadEvidence, activeGp } = useAuth();
 
   if (!scoreData) return null;
 
@@ -122,7 +122,7 @@ export default function ScorecardBanner({ scoreData, onOpenWeights, onOpenReport
 
           {/* Action Buttons: Configure Weights, Data Entry, Evidence & Gram Sabha Report */}
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-            {canEnterData && (
+            {canEnterIndicatorData && (
               <button
                 onClick={onOpenDataEntry}
                 className="flex-1 sm:flex-initial inline-flex items-center justify-center space-x-1.5 px-3.5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-900 font-black text-xs shadow-md transition-all active:scale-95"

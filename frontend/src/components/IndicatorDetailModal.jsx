@@ -11,7 +11,7 @@ import { API_BASE } from '../config';
 
 export default function IndicatorDetailModal({ metric, onClose, onMetricUpdated, onOpenEvidenceUpload, onAskAI }) {
   const { t } = useTranslation();
-  const { isOfficerOrAdmin, canEnterData, canUploadEvidence, user } = useAuth();
+  const { isOfficerOrAdmin, canEnterIndicatorData, canUploadEvidence, user } = useAuth();
   const [modalTab, setModalTab] = useState('overview'); // overview | ai
   const [aiAdvice, setAiAdvice] = useState(null);
   const [loadingAdvice, setLoadingAdvice] = useState(false);
@@ -343,8 +343,8 @@ export default function IndicatorDetailModal({ metric, onClose, onMetricUpdated,
           )}
         </div>
 
-        {/* Field Worker & Officer/Admin Edit Form */}
-        {canEnterData ? (
+        {/* Authority-only Edit Form */}
+        {canEnterIndicatorData ? (
           <form onSubmit={handleSave} className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-700">
             <div className="flex items-center space-x-2 mb-3 text-jjm-600 dark:text-sky-400">
               <Sparkles className="w-4 h-4" />
@@ -453,7 +453,7 @@ export default function IndicatorDetailModal({ metric, onClose, onMetricUpdated,
         ) : (
           <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between">
             <span className="text-xs text-slate-500 dark:text-slate-400">
-              Read-only view for residents. Switch to Field Worker or Officer to record updates.
+              Read-only view. Only authorized Panchayat authorities can record indicator updates.
             </span>
             <button
               onClick={onClose}
