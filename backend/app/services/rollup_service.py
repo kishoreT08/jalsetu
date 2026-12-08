@@ -45,18 +45,24 @@ def _as_naive_utc(dt: Optional[datetime]) -> Optional[datetime]:
     return dt
 
 
-def classify_priority_tier(achievement_pct: float, target_type: str, boolean_value: Optional[bool]) -> str:
+def classify_priority_tier(
+    achievement_pct: float,
+    target_type: str,
+    boolean_value: Optional[bool],
+    tier_a_max_exclusive: float = 60.0,
+    tier_b_max_exclusive: float = 85.0,
+) -> str:
     """
-    Maps indicator achievement to Theme 4 Priority Gap Tiers:
-    - A: < 60% or boolean uncertified (critical action needed)
-    - B: 60% to < 85% (moderate gap)
-    - C: >= 85% or boolean certified (achieved / on track)
+    Maps indicator achievement to configurable Theme 4 Priority Gap Tiers:
+    - A: < tier_a_max_exclusive (default 60%) or boolean uncertified
+    - B: >= tier_a_max_exclusive and < tier_b_max_exclusive (default 85%)
+    - C: >= tier_b_max_exclusive or boolean certified
     """
     if target_type == "boolean":
         return "C" if boolean_value else "A"
-    if achievement_pct < 60.0:
+    if achievement_pct < tier_a_max_exclusive:
         return "A"
-    if achievement_pct < 85.0:
+    if achievement_pct < tier_b_max_exclusive:
         return "B"
     return "C"
 
@@ -68,9 +74,16 @@ def _compute_single_gp_summary_payload(
     dps: List[IndicatorDataPoint],
     indicators_by_id: Dict[int, Indicator],
     all_indicators: List[Indicator],
+    effective_settings: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     mandatory_codes = set(settings.MANDATORY_INDICATOR_CODES)
     total_indicators = len(all_indicators) or 10
+    eff = effective_settings or {}
+    gap_tiers = eff.get("gap_tiers") or {}
+    tier_a = float(gap_tiers.get("tier_a_max_exclusive", 60.0))
+    tier_b = float(gap_tiers.get("tier_b_max_exclusive", 85.0))
+    target_overrides = eff.get("indicator_targets") or {}
+    weight_overrides = eff.get("indicator_weights") or {}
 
     dp_by_ind: Dict[int, IndicatorDataPoint] = {}
     for dp in dps:
@@ -116,8 +129,9 @@ def _compute_single_gp_summary_payload(
             dp.numerator_value or 0.0,
             dp.denominator_value or 0.0,
             dp.boolean_value or False,
+            target_override=target_overrides.get(ind.code),
         )
-        tier = classify_priority_tier(ach_pct, ind.indicator_type, dp.boolean_value)
+        tier = classify_priority_tier(ach_pct, ind.indicator_type, dp.boolean_value, tier_a, tier_b)
         if tier == "A":
             priority_a += 1
             if ind.code in mandatory_codes:
@@ -143,7 +157,7 @@ def _compute_single_gp_summary_payload(
         }
 
     if has_data:
-        score_info = compute_composite_pai_score(reported_dps, indicators_by_id)
+        score_info = compute_composite_pai_score(reported_dps, indicators_by_id, weight_overrides=weight_overrides)
         composite_score: Optional[float] = round(float(score_info["normalized_score"]), 2)
         star_rating: Optional[int] = int(score_info["star_rating"])
         tier_label: str = str(score_info["tier_label"])
@@ -423,7 +437,13 @@ def refresh_gp_summary_and_ancestors(db: Session, gp_id: int, commit: bool = Tru
     dist = db.query(District).filter(District.id == blk.district_id).first() if blk else None
 
     dps = db.query(IndicatorDataPoint).filter(IndicatorDataPoint.gp_id == gp.id).all()
-    payload = _compute_single_gp_summary_payload(gp, blk, dist, dps, indicators_by_id, all_indicators)
+    eff_settings = None
+    try:
+        from app.services.settings_service import resolve_effective_settings
+        eff_settings = resolve_effective_settings(db, gp_id=gp.id)["effective"]
+    except Exception:
+        pass
+    payload = _compute_single_gp_summary_payload(gp, blk, dist, dps, indicators_by_id, all_indicators, eff_settings)
 
     row = db.query(GPTheme4Summary).filter(GPTheme4Summary.gp_id == gp.id).first()
     if row is None:

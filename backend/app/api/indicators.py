@@ -36,6 +36,15 @@ def get_current_metrics(
 ):
     """Fetch current metric values and weighted scores for all 10 indicators of active GP."""
     recalculate_gp_metrics(db, tenant.gp_id)
+    eff_targets = {}
+    eff_weights = {}
+    try:
+        from app.services.settings_service import resolve_effective_settings
+        eff = resolve_effective_settings(db, gp_id=tenant.gp_id)["effective"]
+        eff_targets = eff.get("indicator_targets") or {}
+        eff_weights = eff.get("indicator_weights") or {}
+    except Exception:
+        pass
     data_points = scoped_query(db, IndicatorDataPoint, tenant.gp_id).all()
     
     results = []
@@ -44,9 +53,11 @@ def get_current_metrics(
         recorder = db.query(User).filter(User.id == dp.recorded_by_id).first() if dp.recorded_by_id else None
         
         raw_val = dp.calculated_percentage
-        ach_pct = 100.0 if (ind.indicator_type == "boolean" and dp.boolean_value) else raw_val
-        if ind.indicator_type == "ratio" and ind.target_value > 0:
-            ach_pct = round(min(100.0, (raw_val / ind.target_value) * 100.0), 2)
+        eff_target = float(eff_targets.get(ind.code, ind.target_value)) if ind else 100.0
+        eff_weight = float(eff_weights.get(ind.code, ind.current_weight)) if ind else 10.0
+        ach_pct = 100.0 if (ind and ind.indicator_type == "boolean" and dp.boolean_value) else raw_val
+        if ind and ind.indicator_type == "ratio" and eff_target > 0:
+            ach_pct = round(min(100.0, (raw_val / eff_target) * 100.0), 2)
         
         results.append(IndicatorDataPointResponse(
             id=dp.id,
@@ -60,8 +71,8 @@ def get_current_metrics(
             category=ind.category if ind else "",
             indicator_type=ind.indicator_type if ind else "ratio",
             unit=ind.unit if ind else "%",
-            target_value=ind.target_value if ind else 100.0,
-            weight=ind.current_weight if ind else 10.0,
+            target_value=eff_target,
+            weight=eff_weight,
             numerator_value=dp.numerator_value,
             denominator_value=dp.denominator_value,
             boolean_value=dp.boolean_value,
@@ -84,11 +95,20 @@ def get_composite_score(
 ):
     """Computes overall PAI Theme 4 composite score and star rating strictly for the active GP."""
     recalculate_gp_metrics(db, tenant.gp_id)
+    eff_targets = {}
+    eff_weights = {}
+    try:
+        from app.services.settings_service import resolve_effective_settings
+        eff = resolve_effective_settings(db, gp_id=tenant.gp_id)["effective"]
+        eff_targets = eff.get("indicator_targets") or {}
+        eff_weights = eff.get("indicator_weights") or {}
+    except Exception:
+        pass
     data_points = scoped_query(db, IndicatorDataPoint, tenant.gp_id).all()
     indicators = db.query(Indicator).all()
     ind_dict = {i.id: i for i in indicators}
 
-    score_data = compute_composite_pai_score(data_points, ind_dict)
+    score_data = compute_composite_pai_score(data_points, ind_dict, weight_overrides=eff_weights)
     
     enriched_metrics = []
     for dp in data_points:
@@ -96,9 +116,11 @@ def get_composite_score(
         recorder = db.query(User).filter(User.id == dp.recorded_by_id).first() if dp.recorded_by_id else None
         
         raw_val = dp.calculated_percentage
+        eff_target = float(eff_targets.get(ind.code, ind.target_value)) if ind else 100.0
+        eff_weight = float(eff_weights.get(ind.code, ind.current_weight)) if ind else 10.0
         ach_pct = 100.0 if (ind and ind.indicator_type == "boolean" and dp.boolean_value) else raw_val
-        if ind and ind.indicator_type == "ratio" and ind.target_value > 0:
-            ach_pct = round(min(100.0, (raw_val / ind.target_value) * 100.0), 2)
+        if ind and ind.indicator_type == "ratio" and eff_target > 0:
+            ach_pct = round(min(100.0, (raw_val / eff_target) * 100.0), 2)
 
         enriched_metrics.append(IndicatorDataPointResponse(
             id=dp.id,
@@ -112,8 +134,8 @@ def get_composite_score(
             category=ind.category if ind else "",
             indicator_type=ind.indicator_type if ind else "ratio",
             unit=ind.unit if ind else "%",
-            target_value=ind.target_value if ind else 100.0,
-            weight=ind.current_weight if ind else 10.0,
+            target_value=eff_target,
+            weight=eff_weight,
             numerator_value=dp.numerator_value,
             denominator_value=dp.denominator_value,
             boolean_value=dp.boolean_value,

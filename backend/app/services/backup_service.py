@@ -37,7 +37,8 @@ from app.models.models import (
     PublicBuilding, WaterBudgetApproval, AIFeedback,
     GPTheme4Summary, HierarchyRollupSummary, GPScoreSnapshot,
     LgdDirectoryEntry, OtpVerification, GPRegistrationRequest,
-    DataImportBatch, DataImportItem
+    DataImportBatch, DataImportItem,
+    ScopedSettingVersion, TranslationOverride
 )
 from app.services.audit_service import log_audit_event
 
@@ -97,6 +98,8 @@ ORDERED_MODELS = [
     GPRegistrationRequest,
     DataImportBatch,
     DataImportItem,
+    ScopedSettingVersion,
+    TranslationOverride,
 ]
 
 

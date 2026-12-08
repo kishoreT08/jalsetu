@@ -243,6 +243,9 @@ class Indicator(Base):
     target_value = Column(Float, default=100.0)
     default_weight = Column(Float, default=10.0)
     current_weight = Column(Float, default=10.0)
+    numerator_description = Column(Text, nullable=True)
+    denominator_description = Column(Text, nullable=True)
+    yes_no_criteria = Column(Text, nullable=True)
     benchmark_description = Column(Text, nullable=True)
     created_at = Column(DateTime, default=utcnow)
 
@@ -1220,6 +1223,50 @@ class DataImportItem(Base):
     created_at = Column(DateTime, default=utcnow)
 
     batch = relationship("DataImportBatch")
+
+
+# ----------------------------------------------------
+# 39. Phase M4: Versioned Scoped Settings & Language Overrides
+# ----------------------------------------------------
+class ScopedSettingVersion(Base):
+    """Hierarchical versioned rules & settings: global -> state -> gp overrides."""
+    __tablename__ = "scoped_setting_versions"
+    __table_args__ = (UniqueConstraint("scope_level", "scope_id", "version", name="uq_scoped_setting_ver"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    scope_level = Column(String(20), nullable=False, index=True)  # global, state, gp
+    scope_id = Column(Integer, nullable=False, default=0, index=True)  # 0 for global
+    version = Column(Integer, nullable=False, default=1)
+    effective_from = Column(DateTime, default=utcnow, nullable=False, index=True)
+    settings_json = Column(JSON, nullable=False, default=dict)
+    change_reason = Column(String(255), nullable=True)
+    updated_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True, index=True)
+    created_at = Column(DateTime, default=utcnow)
+
+    updated_by = relationship("User", foreign_keys=[updated_by_id])
+
+
+class TranslationOverride(Base):
+    """Per-scope admin translation overrides & machine-translation review tracking."""
+    __tablename__ = "translation_overrides"
+    __table_args__ = (
+        UniqueConstraint("language_code", "scope_level", "scope_id", "translation_key", name="uq_trans_override"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    language_code = Column(String(16), nullable=False, index=True)
+    scope_level = Column(String(20), nullable=False, default="global", index=True)  # global, state, gp
+    scope_id = Column(Integer, nullable=False, default=0, index=True)
+    translation_key = Column(String(120), nullable=False, index=True)
+    translated_text = Column(Text, nullable=False)
+    is_machine_generated = Column(Boolean, nullable=False, default=False)
+    needs_review = Column(Boolean, nullable=False, default=False, index=True)
+    updated_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+    updated_by = relationship("User", foreign_keys=[updated_by_id])
+
 
 
 

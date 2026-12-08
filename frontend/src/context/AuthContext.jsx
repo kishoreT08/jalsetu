@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
+import i18n, { applyTranslationOverrides } from '../i18n';
 import { API_BASE } from '../config';
 
 const AuthContext = createContext();
@@ -315,6 +316,30 @@ export const AuthProvider = ({ children }) => {
   );
   const isFieldWorker = Boolean(user && user.role === 'field_worker');
   const isResident = Boolean(user && user.role === 'resident');
+
+  // Sync effective state/GP settings (default language & admin translation overrides)
+  useEffect(() => {
+    if (!activeGp?.id || activeGp?.status === 'pending') return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [effRes, ovrRes] = await Promise.all([
+          axios.get(`${API_BASE}/settings/effective`).catch(() => null),
+          axios.get(`${API_BASE}/settings/languages/overrides`).catch(() => null),
+        ]);
+        if (cancelled) return;
+        if (ovrRes?.data?.merged_by_language) {
+          applyTranslationOverrides(ovrRes.data.merged_by_language);
+        }
+        const defLang = effRes?.data?.effective?.default_language;
+        const manualLang = (() => { try { return sessionStorage.getItem('jalsetu_manual_lang'); } catch (_) { return null; } })();
+        if (defLang && !manualLang && i18n.hasResourceBundle(defLang, 'translation')) {
+          i18n.changeLanguage(defLang);
+        }
+      } catch (_) {}
+    })();
+    return () => { cancelled = true; };
+  }, [activeGp?.id, activeGp?.status, gpVersion]);
   const canEnterData = Boolean(
     user && ['field_worker', 'panchayat_officer', 'gp_officer', 'admin'].includes(user.role)
   );

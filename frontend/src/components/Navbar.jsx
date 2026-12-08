@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { speak, stopSpeaking } from '../utils/speech';
+import { AVAILABLE_LANGUAGES } from '../i18n';
 import { 
   Droplets, Volume2, VolumeX, Moon, Sun, UserCheck, ShieldCheck, 
   Globe, Menu, X, CheckCircle2, ChevronDown, Download, Shield, Building2
@@ -29,6 +30,9 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
   };
 
   const changeLanguage = (lng) => {
+    try {
+      sessionStorage.setItem('jalsetu_manual_lang', lng);
+    } catch (_) {}
     i18n.changeLanguage(lng);
   };
 
@@ -152,38 +156,24 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
               </span>
             </button>
 
-            {/* Language Selector: EN / TA / HI */}
-            <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold">
-              <button
-                onClick={() => changeLanguage('en')}
-                className={`px-2 py-1 rounded transition-colors ${
-                  i18n.language === 'en'
-                    ? 'bg-white dark:bg-slate-700 text-jjm-700 dark:text-sky-300 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                }`}
-              >
-                EN
-              </button>
-              <button
-                onClick={() => changeLanguage('ta')}
-                className={`px-2 py-1 rounded transition-colors ${
-                  i18n.language === 'ta'
-                    ? 'bg-white dark:bg-slate-700 text-jjm-700 dark:text-sky-300 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                }`}
-              >
-                தமிழ்
-              </button>
-              <button
-                onClick={() => changeLanguage('hi')}
-                className={`px-2 py-1 rounded transition-colors ${
-                  i18n.language === 'hi'
-                    ? 'bg-white dark:bg-slate-700 text-jjm-700 dark:text-sky-300 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                }`}
-              >
-                हिन्दी
-              </button>
+            {/* Dynamic Plugin Language Switcher (auto-discovers locales/*.json) */}
+            <div data-testid="language-switcher" className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold">
+              {AVAILABLE_LANGUAGES.map((lng) => (
+                <button
+                  key={lng.code}
+                  data-testid={`lang-btn-${lng.code}`}
+                  onClick={() => changeLanguage(lng.code)}
+                  title={lng.needsReview ? `${lng.nativeName} (Machine translated — Needs Review)` : lng.nativeName}
+                  className={`px-2 py-1 rounded transition-colors flex items-center space-x-1 ${
+                    i18n.language === lng.code
+                      ? 'bg-white dark:bg-slate-700 text-jjm-700 dark:text-sky-300 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  }`}
+                >
+                  <span>{lng.label}</span>
+                  {lng.needsReview && <span className="text-[9px] text-amber-600">•</span>}
+                </button>
+              ))}
             </div>
 
             {/* Active User Role Badge & Switcher Modal Trigger */}

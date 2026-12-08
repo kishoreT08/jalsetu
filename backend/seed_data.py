@@ -34,6 +34,8 @@ from app.models.models import (
 from app.services.scoring_service import calculate_metric_achievement
 from app.services.rollup_service import refresh_all_rollup_summaries
 from app.services.lgd_service import seed_lgd_directory_from_csv
+from app.services.settings_service import sync_indicators_from_json, get_default_global_settings
+from app.models.models import ScopedSettingVersion
 
 def seed():
     print("[SEED] Resetting database tables for multi-GP normalized schema...")
@@ -291,161 +293,20 @@ def seed():
     db.add_all(households)
     db.commit()
 
-    print("[SEED] 6. Seeding the 10 Official PAI Theme 4 Indicators (EN, TA, HI)...")
-    indicators_definitions = [
-        {
-            "code": "IND_01",
-            "number": 1,
-            "name_en": "MGNREGS NRM Spend %",
-            "name_ta": "மகாத்மா காந்தி தேசிய ஊரக வேலை உறுதித் திட்ட இயற்கை வள மேலாண்மை செலவு %",
-            "name_hi": "मनरेगा प्राकृतिक संसाधन प्रबंधन (NRM) व्यय %",
-            "category": "Natural Resource Management & Financing",
-            "indicator_type": "ratio",
-            "unit": "%",
-            "target_value": 65.0, # Target: 65% of MGNREGS spend on NRM
-            "default_weight": 10.0,
-            "benchmark_description": "Minimum 65% of MGNREGS expenditure in Gram Panchayat invested in water harvesting, desilting, plantation and check dams."
-        },
-        {
-            "code": "IND_02",
-            "number": 2,
-            "name_en": "Households with Functional Tap Water %",
-            "name_ta": "செயல்படும் குழாய் நீர் இணைப்பு உள்ள வீடுகள் %",
-            "name_hi": "कार्यात्मक नल जल कनेक्शन वाले परिवार %",
-            "category": "Drinking Water Access",
-            "indicator_type": "ratio",
-            "unit": "%",
-            "target_value": 100.0,
-            "default_weight": 15.0,
-            "benchmark_description": "100% of rural households equipped with Functional Household Tap Connection (FHTC) delivering >= 55 LPCD safe drinking water."
-        },
-        {
-            "code": "IND_03",
-            "number": 3,
-            "name_en": "Public Buildings with Rainwater Harvesting (RWH) %",
-            "name_ta": "மழைநீர் சேகரிப்பு அமைப்பு கொண்ட பொதுக் கட்டிடங்கள் %",
-            "name_hi": "वर्षा जल संचयन (RWH) वाले सार्वजनिक भवन %",
-            "category": "Water Conservation Infrastructure",
-            "indicator_type": "ratio",
-            "unit": "%",
-            "target_value": 100.0,
-            "default_weight": 10.0,
-            "benchmark_description": "All schools, Anganwadis, Panchayat Office, Health sub-centers and community halls fitted with functional rooftop rainwater harvesting."
-        },
-        {
-            "code": "IND_04",
-            "number": 4,
-            "name_en": "Water Bodies Desilted & Repaired %",
-            "name_ta": "தூர்வாரப்பட்ட மற்றும் சீரமைக்கப்பட்ட நீர்நிலைகள் %",
-            "name_hi": "पुनर्जीवित एवं गाद निकाली गई जल संरचनाएं %",
-            "category": "Water Storage & Recharge",
-            "indicator_type": "ratio",
-            "unit": "%",
-            "target_value": 100.0,
-            "default_weight": 10.0,
-            "benchmark_description": "Ponds, eris, ooranis, and traditional temple tanks revived, desilted, and bunds strengthened within the past 3 years."
-        },
-        {
-            "code": "IND_05",
-            "number": 5,
-            "name_en": "100% FTK Testing of Drinking Water Sources",
-            "name_ta": "குடிநீர் ஆதாரங்களின் 100% களப் பரிசோதனைப் பெட்டி (FTK) சோதனை",
-            "name_hi": "पेयजल स्रोतों का 100% फील्ड टेस्ट किट (FTK) परीक्षण",
-            "category": "Water Quality Surveillance",
-            "indicator_type": "ratio",
-            "unit": "%",
-            "target_value": 100.0,
-            "default_weight": 10.0,
-            "benchmark_description": "100% public drinking water delivery sources tested twice a year using Field Test Kits (FTK) by trained village women / Jal Bandhus."
-        },
-        {
-            "code": "IND_06",
-            "number": 6,
-            "name_en": "15th Finance Commission Tied Fund for Water & Sanitation %",
-            "name_ta": "15-வது நிதிக் குழு குடிநீர் மற்றும் சுகாதாரத்திற்கான ஒதுக்கீடு செலவு %",
-            "name_hi": "15वें वित्त आयोग की जल एवं स्वच्छता बद्ध निधि का उपयोग %",
-            "category": "Financial Devolution",
-            "indicator_type": "ratio",
-            "unit": "%",
-            "target_value": 50.0, # Minimum 50% tied fund utilization
-            "default_weight": 10.0,
-            "benchmark_description": "At least 50% of 15th FC tied grants utilized on drinking water supply, rainwater harvesting and water recycling."
-        },
-        {
-            "code": "IND_07",
-            "number": 7,
-            "name_en": "Har Ghar Jal Certified",
-            "name_ta": "ஹர் கர் ஜல் சான்றிதழ் பெற்ற கிராமம்",
-            "name_hi": "हर घर जल प्रमाणित ग्राम पंचायत",
-            "category": "Institutional Certification",
-            "indicator_type": "boolean",
-            "unit": "status",
-            "target_value": 100.0,
-            "default_weight": 10.0,
-            "benchmark_description": "Formal Gram Sabha resolution confirming 100% households and institutions receive adequate and safe piped water supply."
-        },
-        {
-            "code": "IND_08",
-            "number": 8,
-            "name_en": "ODF Plus Status (Open Defecation Free Plus)",
-            "name_ta": "திறந்தவெளி மலம் கழித்தலற்ற பிளஸ் (ODF Plus) அந்தஸ்து",
-            "name_hi": "ओडीएफ प्लस (ODF Plus) आदर्श ग्राम पंचायत",
-            "category": "Sanitation & Greywater Management",
-            "indicator_type": "boolean",
-            "unit": "status",
-            "target_value": 100.0,
-            "default_weight": 10.0,
-            "benchmark_description": "Sustained ODF status with solid and liquid waste management (SLWM), soak pits, and greywater management systems operational."
-        },
-        {
-            "code": "IND_09",
-            "number": 9,
-            "name_en": "Water Budgeting Prepared & Approved",
-            "name_ta": "கிராம நீர் வரவு-செலவுத் திட்டம் தயாரித்து ஒப்புதல் பெறப்பட்டது",
-            "name_hi": "जल बजट तैयार एवं ग्राम सभा द्वारा अनुमोदित",
-            "category": "Community Governance & Planning",
-            "indicator_type": "boolean",
-            "unit": "status",
-            "target_value": 100.0,
-            "default_weight": 7.5,
-            "benchmark_description": "Annual village water security plan and water budgeting balancing domestic, livestock and agricultural water demand approved by Gram Sabha."
-        },
-        {
-            "code": "IND_10",
-            "number": 10,
-            "name_en": "VWSC (Village Water & Sanitation Committee) Functional",
-            "name_ta": "செயல்பாட்டில் உள்ள கிராம குடிநீர் மற்றும் சுகாதாரக் குழு (VWSC)",
-            "name_hi": "क्रियाशील ग्राम जल एवं स्वच्छता समिति (VWSC)",
-            "category": "Institutional Governance",
-            "indicator_type": "boolean",
-            "unit": "status",
-            "target_value": 100.0,
-            "default_weight": 7.5,
-            "benchmark_description": "Active VWSC/Paani Samiti with monthly meetings, separate bank account for O&M, and minimum 50% women members."
-        }
-    ]
-
-    indicators = []
-    for ind_data in indicators_definitions:
-        ind = Indicator(
-            code=ind_data["code"],
-            number=ind_data["number"],
-            name_en=ind_data["name_en"],
-            name_ta=ind_data["name_ta"],
-            name_hi=ind_data["name_hi"],
-            category=ind_data["category"],
-            indicator_type=ind_data["indicator_type"],
-            unit=ind_data["unit"],
-            target_value=ind_data["target_value"],
-            default_weight=ind_data["default_weight"],
-            current_weight=ind_data["default_weight"],
-            benchmark_description=ind_data["benchmark_description"]
-        )
-        indicators.append(ind)
-    db.add_all(indicators)
-    db.commit()
-    for ind in indicators:
-        db.refresh(ind)
+    print("[SEED] 6. Seeding the 10 Official PAI Theme 4 Indicators from JSON Definition File...")
+    sync_indicators_from_json(db)
+    indicators = db.query(Indicator).order_by(Indicator.number.asc()).all()
+    if not db.query(ScopedSettingVersion).filter(ScopedSettingVersion.scope_level == "global", ScopedSettingVersion.scope_id == 0).first():
+        db.add(ScopedSettingVersion(
+            scope_level="global",
+            scope_id=0,
+            version=1,
+            settings_json=get_default_global_settings(db),
+            change_reason="Initial baseline global configuration loaded from JSON",
+            updated_by_id=user_admin.id,
+            is_active=True,
+        ))
+        db.commit()
 
     print("[SEED] 7. Seeding Indicator Data Points for Karasangal GP (Current Baseline)...")
     # Baseline data:

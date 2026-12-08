@@ -85,6 +85,9 @@ class IndicatorResponse(BaseModel):
     target_value: float
     default_weight: float
     current_weight: float
+    numerator_description: Optional[str] = None
+    denominator_description: Optional[str] = None
+    yes_no_criteria: Optional[str] = None
     benchmark_description: Optional[str] = None
 
     class Config:

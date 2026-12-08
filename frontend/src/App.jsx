@@ -33,6 +33,7 @@ import PublicGPPage from './components/PublicGPPage';
 import RollupDashboardView from './components/RollupDashboardView';
 import GPRegistrationModal from './components/GPRegistrationModal';
 import OnboardingWizardView from './components/OnboardingWizardView';
+import SettingsAdminView from './components/SettingsAdminView';
 import { 
   BarChart3, MapPin, Home, Wrench, FileSpreadsheet, Upload,
   AlertCircle, History, Sliders, Volume2, ListFilter, Camera, IndianRupee, Users, ListTodo, Droplets, Sparkles, Layers
@@ -117,6 +118,9 @@ export default function App() {
   const navTabs = isHigherRole
     ? [
         { id: 'rollup', label: t('nav.rollup') || 'Roll-Up Dashboard', icon: Layers },
+        ...((user?.role === 'state_admin' || user?.role === 'super_admin')
+          ? [{ id: 'settings', label: t('nav.settings') || 'Settings & PAI Export', icon: Sliders }]
+          : []),
         { id: 'scorecard', label: t('nav.scorecard'), icon: BarChart3 },
         { id: 'map', label: t('nav.map'), icon: MapPin },
         { id: 'meetings', label: t('nav.meetings') || 'Gram Sabha & Decisions', icon: Users },
@@ -138,7 +142,10 @@ export default function App() {
         { id: 'testing', label: t('nav.waterTesting'), icon: Wrench },
         { id: 'budget', label: t('nav.waterBudget'), icon: FileSpreadsheet },
         { id: 'grievance', label: t('nav.grievances'), icon: AlertCircle },
-        ...(isOfficerOrAdmin ? [{ id: 'audit', label: t('nav.audit'), icon: History }] : [])
+        ...(isOfficerOrAdmin ? [
+          { id: 'settings', label: t('nav.settings') || 'Settings & PAI Export', icon: Sliders },
+          { id: 'audit', label: t('nav.audit'), icon: History },
+        ] : [])
       ];
 
   return (
@@ -345,6 +352,15 @@ export default function App() {
         {activeTab === 'budget' && <WaterBudgetView key={`bud_${activeGp?.id}_${gpVersion}`} />}
         {activeTab === 'grievance' && <GrievanceView key={`grv_${activeGp?.id}_${gpVersion}`} />}
         {activeTab === 'audit' && isOfficerOrAdmin && <AuditLogView key={`audit_${activeGp?.id}_${gpVersion}_${dataVersion}`} />}
+        {activeTab === 'settings' && (isOfficerOrAdmin || user?.role === 'state_admin') && (
+          <SettingsAdminView
+            key={`settings_${activeGp?.id}_${gpVersion}_${user?.role}`}
+            onSettingsUpdated={() => {
+              fetchScoreAndMetrics();
+              setDataVersion((v) => v + 1);
+            }}
+          />
+        )}
 
       </main>
       )}

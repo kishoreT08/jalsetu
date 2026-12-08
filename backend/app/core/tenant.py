@@ -319,9 +319,19 @@ def get_scoped_or_404(db: Session, model: Type[T], record_id: Any, gp_id: int, l
     return row
 
 
-def generate_house_id(gp_code: str, ward_no: int, sequence_num: int) -> str:
-    """Generates standardized GP-scoped house IDs: {GPCODE}-W01-H001."""
+def generate_house_id(
+    gp_code: str,
+    ward_no: int,
+    sequence_num: int,
+    house_id_format: Optional[str] = None,
+) -> str:
+    """Generates standardized GP-scoped house IDs (configurable pattern via state/GP settings)."""
     prefix = (gp_code or "GP").strip().upper()
+    if house_id_format:
+        try:
+            return house_id_format.format(GPCODE=prefix, WARD=int(ward_no), SEQ=int(sequence_num))
+        except Exception:
+            pass
     return f"{prefix}-W{int(ward_no):02d}-H{int(sequence_num):03d}"
 
 

@@ -1,10 +1,17 @@
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple, Optional
 from sqlalchemy.orm import Session
 from app.models.models import Indicator, IndicatorDataPoint, GramPanchayat
 
-def calculate_metric_achievement(indicator: Indicator, numerator: float, denominator: float, boolean_value: bool) -> Tuple[float, float, str]:
+def calculate_metric_achievement(
+    indicator: Indicator,
+    numerator: float,
+    denominator: float,
+    boolean_value: bool,
+    target_override: Optional[float] = None,
+) -> Tuple[float, float, str]:
     """
     Computes (raw_value, achievement_percentage, status) for an indicator.
+    Targets come from data/scoped settings (target_override -> indicator.target_value), never hardcoded state constants.
     """
     raw_val = 0.0
     achievement_pct = 0.0
@@ -22,19 +29,9 @@ def calculate_metric_achievement(indicator: Indicator, numerator: float, denomin
         else:
             raw_val = 0.0
 
-        # Target benchmarks
-        if indicator.code == "IND_01":
-            # MGNREGS NRM Spend %: Target is 65% of total expenditure on NRM
-            benchmark = 65.0
-            achievement_pct = round(min(100.0, (raw_val / benchmark) * 100.0), 2)
-        elif indicator.code == "IND_06":
-            # 15th FC tied fund: At least 50% must be spent on drinking water and sanitation
-            benchmark = 50.0
-            achievement_pct = round(min(100.0, (raw_val / benchmark) * 100.0), 2)
-        else:
-            # Universal targets (100% tap, 100% RWH, 100% desilted, 100% FTK)
-            benchmark = indicator.target_value if indicator.target_value > 0 else 100.0
-            achievement_pct = round(min(100.0, (raw_val / benchmark) * 100.0), 2)
+        eff_target = float(target_override) if (target_override is not None and float(target_override) > 0) else float(indicator.target_value or 100.0)
+        benchmark = eff_target if eff_target > 0 else 100.0
+        achievement_pct = round(min(100.0, (raw_val / benchmark) * 100.0), 2)
 
         if achievement_pct >= 85.0:
             status = "excellent"
@@ -50,22 +47,36 @@ def calculate_metric_achievement(indicator: Indicator, numerator: float, denomin
 def recalculate_gp_metrics(db: Session, gp_id: int = 1):
     """
     Recalculates raw_value, achievement_percentage, and weighted_score
-    for all 10 indicators of the given Gram Panchayat.
+    for all 10 indicators of the given Gram Panchayat using effective scoped weights & targets.
     """
+    eff_weights: Dict[str, float] = {}
+    eff_targets: Dict[str, float] = {}
+    try:
+        from app.services.settings_service import resolve_effective_settings
+        eff = resolve_effective_settings(db, gp_id=gp_id)["effective"]
+        eff_weights = eff.get("indicator_weights") or {}
+        eff_targets = eff.get("indicator_targets") or {}
+    except Exception:
+        pass
+
     data_points = db.query(IndicatorDataPoint).filter(IndicatorDataPoint.gp_id == gp_id).all()
     for dp in data_points:
         ind = db.query(Indicator).filter(Indicator.id == dp.indicator_id).first()
         if not ind:
             continue
-        
+
+        t_ovr = eff_targets.get(ind.code)
+        w_eff = float(eff_weights.get(ind.code, ind.current_weight))
+
         raw_val, ach_pct, status = calculate_metric_achievement(
             ind,
             dp.numerator_value or 0.0,
             dp.denominator_value or 0.0,
-            dp.boolean_value or False
+            dp.boolean_value or False,
+            target_override=t_ovr,
         )
         dp.calculated_percentage = raw_val
-        dp.weighted_score = round((ach_pct / 100.0) * ind.current_weight, 2)
+        dp.weighted_score = round((ach_pct / 100.0) * w_eff, 2)
         dp.status = status
 
     db.commit()
@@ -75,7 +86,11 @@ def recalculate_gp_metrics(db: Session, gp_id: int = 1):
     except Exception:
         pass
 
-def compute_composite_pai_score(data_points: List[IndicatorDataPoint], indicators_dict: Dict[int, Indicator]) -> Dict[str, Any]:
+def compute_composite_pai_score(
+    data_points: List[IndicatorDataPoint],
+    indicators_dict: Dict[int, Indicator],
+    weight_overrides: Optional[Dict[str, float]] = None,
+) -> Dict[str, Any]:
     """
     Calculates total score, normalized score (out of 100), star rating, and tier label.
     """
@@ -83,10 +98,11 @@ def compute_composite_pai_score(data_points: List[IndicatorDataPoint], indicator
     total_weight = 0.0
     achieved_count = 0
     needs_action_count = 0
+    ovr = weight_overrides or {}
 
     for dp in data_points:
         ind = indicators_dict.get(dp.indicator_id)
-        weight = ind.current_weight if ind else 10.0
+        weight = float(ovr.get(ind.code, ind.current_weight)) if ind else 10.0
         total_weight += weight
         total_score += dp.weighted_score
 
