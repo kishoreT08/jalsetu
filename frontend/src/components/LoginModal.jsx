@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
-import { X, ShieldCheck, UserCheck, Wrench, Building, Lock, CheckCircle2 } from 'lucide-react';
+import { X, ShieldCheck, UserCheck, Wrench, Building, Lock, CheckCircle2, Layers, Landmark, Globe } from 'lucide-react';
 
 export default function LoginModal({ onClose }) {
   const { t } = useTranslation();
@@ -17,6 +17,11 @@ export default function LoginModal({ onClose }) {
     resident: UserCheck,
     field_worker: Wrench,
     panchayat_officer: Building,
+    gp_officer: Building,
+    block_officer: Layers,
+    district_officer: Landmark,
+    state_admin: Globe,
+    super_admin: ShieldCheck,
     admin: ShieldCheck
   };
 
@@ -24,33 +29,50 @@ export default function LoginModal({ onClose }) {
     resident: 'border-sky-500 bg-sky-50 dark:bg-sky-950/30 text-sky-700 dark:text-sky-300',
     field_worker: 'border-amber-500 bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300',
     panchayat_officer: 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300',
+    gp_officer: 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300',
+    block_officer: 'border-teal-500 bg-teal-50 dark:bg-teal-950/30 text-teal-700 dark:text-teal-300',
+    district_officer: 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300',
+    state_admin: 'border-cyan-600 bg-cyan-50 dark:bg-cyan-950/30 text-cyan-800 dark:text-cyan-300',
+    super_admin: 'border-purple-600 bg-purple-50 dark:bg-purple-950/30 text-purple-800 dark:text-purple-300',
     admin: 'border-purple-500 bg-purple-50 dark:bg-purple-950/30 text-purple-700 dark:text-purple-300'
   };
 
   const rolePermissions = {
     resident: [
       "View village water transparency scorecard",
-      "Inspect village water asset maps & supply hours",
-      "Privacy shield: Masked personal names",
-      "Submit water grievance & leak tickets"
+      "Privacy shield: Masked personal names"
     ],
     field_worker: [
-      "Record indicator field data (FHTC, RWH, Water Bodies)",
-      "Log FTK drinking water test results",
-      "Upload geotagged photographic evidence with GPS",
-      "Update water supply monitoring checks"
+      "Record indicator field data & FTK water tests",
+      "Upload geotagged photographic evidence"
     ],
     panchayat_officer: [
-      "Full administrative authority over 10 PAI indicators",
-      "Verify and approve geotagged field evidence",
-      "View unmasked resident household directory",
-      "Generate official Gram Sabha & PAI Theme 4 declaration"
+      "Full authority over 10 PAI Theme 4 indicators",
+      "Verify evidence & manage Gram Sabha decisions"
+    ],
+    gp_officer: [
+      "Full authority over 10 PAI Theme 4 indicators",
+      "Verify evidence & manage Gram Sabha decisions"
+    ],
+    block_officer: [
+      "Read-only Block roll-up & GP heatmap",
+      "Strict zero household PII privacy mode"
+    ],
+    district_officer: [
+      "Read-only District & Block comparisons",
+      "Export Theme 4 PDF & Excel roll-ups"
+    ],
+    state_admin: [
+      "State-wide District & Block performance tracking",
+      "Strict zero household PII privacy mode"
+    ],
+    super_admin: [
+      "Global oversight across all states & GPs",
+      "Manage GPs, hierarchy & scoring rules"
     ],
     admin: [
-      "District level oversight & governance",
-      "Configure custom PAI Theme 4 indicator weights",
-      "Inspect immutable system audit log trail",
-      "Full role delegation & system settings"
+      "System oversight & custom scoring weights",
+      "Manage GPs & inspect immutable audit trails"
     ]
   };
 
@@ -100,7 +122,7 @@ export default function LoginModal({ onClose }) {
                 {t('loginModalTitle')}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Switch between 4 roles to test role-based permissions
+                Switch between GP & Higher-Level Oversight roles (Block / District / State)
               </p>
             </div>
           </div>
@@ -234,10 +256,10 @@ export default function LoginModal({ onClose }) {
 
               <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 space-y-1">
                 <div className="font-bold text-slate-700 dark:text-slate-300">Available Demo Credentials:</div>
-                <div>• Resident: <code className="text-jjm-600 font-mono">resident_karasangal</code> / <code className="font-mono">password123</code></div>
-                <div>• Field Worker: <code className="text-amber-600 font-mono">worker_karasangal</code> / <code className="font-mono">password123</code></div>
-                <div>• Officer: <code className="text-emerald-600 font-mono">officer_karasangal</code> / <code className="font-mono">password123</code></div>
-                <div>• Admin: <code className="text-purple-600 font-mono">admin_karasangal</code> / <code className="font-mono">password123</code></div>
+                <div>• Pilot Resident / Worker / Officer: <code className="text-jjm-600 font-mono">resident_karasangal</code>, <code className="text-amber-600 font-mono">worker_karasangal</code>, <code className="text-emerald-600 font-mono">officer_karasangal</code></div>
+                <div>• Multi-GP Block Officer / District Officer: <code className="text-teal-600 font-mono">block_kundrathur</code>, <code className="text-indigo-600 font-mono">district_kancheepuram</code></div>
+                <div>• State Admin / Super Admin: <code className="text-cyan-600 font-mono">state_tamilnadu</code>, <code className="text-purple-600 font-mono">superadmin_jalsetu</code>, <code className="text-purple-600 font-mono">admin_karasangal</code></div>
+                <div>• Sample GP Officers: <code className="text-teal-600 font-mono">officer_adp</code>, <code className="text-teal-600 font-mono">officer_mud</code>, <code className="text-teal-600 font-mono">officer_vdl</code> (password: <code className="font-mono">password123</code>)</div>
               </div>
 
               <button

@@ -26,16 +26,24 @@ import CreateTaskModal from './components/CreateTaskModal';
 import CoverageGapView from './components/CoverageGapView';
 import ReportsDownloadModal from './components/ReportsDownloadModal';
 import PrivacyNoticeModal from './components/PrivacyNoticeModal';
+import AIInsightsView from './components/AIInsightsView';
+import AssistantPanel from './components/AssistantPanel';
+import AdminGPModal from './components/AdminGPModal';
+import PublicGPPage from './components/PublicGPPage';
+import RollupDashboardView from './components/RollupDashboardView';
+import GPRegistrationModal from './components/GPRegistrationModal';
+import OnboardingWizardView from './components/OnboardingWizardView';
+import SettingsAdminView from './components/SettingsAdminView';
 import { 
-  BarChart3, MapPin, Home, Wrench, FileSpreadsheet, 
-  AlertCircle, History, Sliders, Volume2, ListFilter, Camera, IndianRupee, Users, ListTodo, Droplets
+  BarChart3, MapPin, Home, Wrench, FileSpreadsheet, Upload,
+  AlertCircle, History, Sliders, Volume2, ListFilter, Camera, IndianRupee, Users, ListTodo, Droplets, Sparkles, Layers
 } from 'lucide-react';
 
 import { API_BASE } from './config';
 
 export default function App() {
   const { t } = useTranslation();
-  const { isOfficerOrAdmin, canEnterData, canUploadEvidence } = useAuth();
+  const { user, isOfficerOrAdmin, isHigherRole, isOversightUser, canEnterData, canEnterIndicatorData, canUploadEvidence, activeGp, gpVersion, routeLgdCode } = useAuth();
   
   const [activeTab, setActiveTab] = useState('scorecard');
   const [scoreData, setScoreData] = useState(null);
@@ -48,6 +56,8 @@ export default function App() {
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [reportsDownloadModalOpen, setReportsDownloadModalOpen] = useState(false);
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
+  const [adminGpModalOpen, setAdminGpModalOpen] = useState(false);
+  const [registerGpModalOpen, setRegisterGpModalOpen] = useState(false);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [dataEntryModalOpen, setDataEntryModalOpen] = useState(false);
   const [dataEntryMetric, setDataEntryMetric] = useState(null);
@@ -55,11 +65,25 @@ export default function App() {
   const [evidenceMetric, setEvidenceMetric] = useState(null);
   const [createTaskModalOpen, setCreateTaskModalOpen] = useState(false);
   const [createTaskIndicator, setCreateTaskIndicator] = useState(null);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantPrompt, setAssistantPrompt] = useState('');
+  const [dataVersion, setDataVersion] = useState(0);
+
+  const handleAskAI = (metric) => {
+    const code = metric?.indicator_code || '';
+    const name = metric?.indicator_name_en || '';
+    setAssistantPrompt(`Explain indicator ${code} (${name}) and how to improve it.`);
+    setAssistantOpen(true);
+  };
 
   const fetchScoreAndMetrics = async () => {
+    if (activeGp?.status && activeGp.status !== 'approved' && user?.role !== 'admin') {
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
-      const res = await axios.get(`${API_BASE}/indicators/score?gp_id=1`);
+      const res = await axios.get(`${API_BASE}/indicators/score`);
       setScoreData(res.data);
       setMetrics(res.data.metrics || []);
     } catch (err) {
@@ -71,7 +95,15 @@ export default function App() {
 
   useEffect(() => {
     fetchScoreAndMetrics();
-  }, []);
+  }, [gpVersion, activeGp?.status]);
+
+  useEffect(() => {
+    if (isHigherRole) {
+      setActiveTab('rollup');
+    } else if (activeTab === 'rollup' && !isOversightUser) {
+      setActiveTab('scorecard');
+    }
+  }, [user?.role, isHigherRole, isOversightUser]);
 
   const openDataEntry = (metric = null) => {
     setDataEntryMetric(metric);
@@ -83,24 +115,41 @@ export default function App() {
     setEvidenceModalOpen(true);
   };
 
-  const navTabs = [
-    { id: 'scorecard', label: t('nav.scorecard'), icon: BarChart3 },
-    { id: 'gaps', label: 'A/B/C Priority Gaps', icon: ListFilter },
-    { id: 'tasks', label: t('nav.tasks') || 'Remedial Tasks', icon: ListTodo },
-    { id: 'evidence', label: 'Geotagged Evidence', icon: Camera },
-    { id: 'map', label: t('nav.map'), icon: MapPin },
-    { id: 'households', label: t('nav.households'), icon: Home },
-    { id: 'supply', label: t('nav.supplyCoverage') || 'Supply & Coverage Gap', icon: Droplets },
-    { id: 'billing', label: t('nav.billing'), icon: IndianRupee },
-    { id: 'meetings', label: t('nav.meetings') || 'Gram Sabha & Decisions', icon: Users },
-    { id: 'testing', label: t('nav.waterTesting'), icon: Wrench },
-    { id: 'budget', label: t('nav.waterBudget'), icon: FileSpreadsheet },
-    { id: 'grievance', label: t('nav.grievances'), icon: AlertCircle },
-    ...(isOfficerOrAdmin ? [{ id: 'audit', label: t('nav.audit'), icon: History }] : [])
-  ];
+  const navTabs = isHigherRole
+    ? [
+        { id: 'rollup', label: t('nav.rollup') || 'Roll-Up Dashboard', icon: Layers },
+        ...((user?.role === 'state_admin' || user?.role === 'super_admin')
+          ? [{ id: 'settings', label: t('nav.settings') || 'Settings & PAI Export', icon: Sliders }]
+          : []),
+        { id: 'scorecard', label: t('nav.scorecard'), icon: BarChart3 },
+        { id: 'map', label: t('nav.map'), icon: MapPin },
+        { id: 'meetings', label: t('nav.meetings') || 'Gram Sabha & Decisions', icon: Users },
+        { id: 'audit', label: t('nav.audit'), icon: History },
+      ]
+    : [
+        ...(isOversightUser ? [{ id: 'rollup', label: t('nav.rollup') || 'Roll-Up Dashboard', icon: Layers }] : []),
+        ...(isOfficerOrAdmin ? [{ id: 'onboarding', label: t('nav.onboarding') || 'Onboarding & Import', icon: Upload }] : []),
+        { id: 'scorecard', label: t('nav.scorecard'), icon: BarChart3 },
+        { id: 'gaps', label: 'A/B/C Priority Gaps', icon: ListFilter },
+        { id: 'insights', label: 'AI Insights & RWH', icon: Sparkles },
+        { id: 'tasks', label: t('nav.tasks') || 'Remedial Tasks', icon: ListTodo },
+        { id: 'evidence', label: 'Geotagged Evidence', icon: Camera },
+        { id: 'map', label: t('nav.map'), icon: MapPin },
+        { id: 'households', label: t('nav.households'), icon: Home },
+        { id: 'supply', label: t('nav.supplyCoverage') || 'Supply & Coverage Gap', icon: Droplets },
+        { id: 'billing', label: t('nav.billing'), icon: IndianRupee },
+        { id: 'meetings', label: t('nav.meetings') || 'Gram Sabha & Decisions', icon: Users },
+        { id: 'testing', label: t('nav.waterTesting'), icon: Wrench },
+        { id: 'budget', label: t('nav.waterBudget'), icon: FileSpreadsheet },
+        { id: 'grievance', label: t('nav.grievances'), icon: AlertCircle },
+        ...(isOfficerOrAdmin ? [
+          { id: 'settings', label: t('nav.settings') || 'Settings & PAI Export', icon: Sliders },
+          { id: 'audit', label: t('nav.audit'), icon: History },
+        ] : [])
+      ];
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-sans transition-colors pb-20 sm:pb-8">
+    <div className="min-h-screen overflow-x-hidden bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-sans transition-colors pb-20 sm:pb-8">
       {/* WCAG Skip Link */}
       <a 
         href="#main-content" 
@@ -116,19 +165,61 @@ export default function App() {
         onOpenLoginModal={() => setLoginModalOpen(true)}
         onOpenReportsModal={() => setReportsDownloadModalOpen(true)}
         onOpenPrivacyModal={() => setPrivacyModalOpen(true)}
+        onOpenAdminGPs={() => setAdminGpModalOpen(true)}
+        onOpenRegisterGP={() => setRegisterGpModalOpen(true)}
       />
 
+      {routeLgdCode ? (
+        <main id="main-content">
+          <PublicGPPage onOpenLogin={() => setLoginModalOpen(true)} />
+        </main>
+      ) : activeGp?.status === 'pending' && user?.role !== 'admin' ? (
+        <main id="main-content" className="max-w-2xl mx-auto px-4 py-14">
+          <div
+            data-testid="pending-gp-banner"
+            className="p-8 rounded-3xl bg-white dark:bg-slate-800 border-2 border-amber-300 dark:border-amber-700 shadow-xl text-center space-y-4"
+          >
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center">
+              <AlertCircle className="w-8 h-8" />
+            </div>
+            <h1 className="text-2xl font-black text-slate-900 dark:text-white">
+              {t('onboarding.pendingApprovalTitle')}
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              <strong>{activeGp.name}</strong> (LGD {activeGp.lgd_code}) — {t('onboarding.pendingApprovalDesc')}
+            </p>
+            <div className="flex justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-4 py-2 rounded-xl bg-jjm-600 text-white text-xs font-bold"
+              >
+                {t('onboarding.checkStatusBtn')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLoginModalOpen(true)}
+                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-600 text-xs font-bold"
+              >
+                {t('switchRole')}
+              </button>
+            </div>
+          </div>
+        </main>
+      ) : (
       <main id="main-content" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         
         {/* Banner with Composite PAI Theme 4 Score & Quick Action Buttons */}
-        <ScorecardBanner
-          scoreData={scoreData}
-          onOpenWeights={() => setWeightModalOpen(true)}
-          onOpenReport={() => setReportModalOpen(true)}
-          onOpenOfficialReports={() => setReportsDownloadModalOpen(true)}
-          onOpenDataEntry={() => openDataEntry(null)}
-          onOpenEvidence={() => openEvidenceUpload(null)}
-        />
+        {activeTab !== 'rollup' && (
+          <ScorecardBanner
+            scoreData={scoreData}
+            onOpenWeights={() => setWeightModalOpen(true)}
+            onOpenReport={() => setReportModalOpen(true)}
+            onOpenOfficialReports={() => setReportsDownloadModalOpen(true)}
+            onOpenDataEntry={() => openDataEntry(null)}
+            onOpenEvidence={() => openEvidenceUpload(null)}
+          />
+        )}
 
         {/* Big Icon Navigation Bar for Low-Literacy & Usability */}
         <div className="flex items-center space-x-2 overflow-x-auto pb-4 mb-6 scrollbar-none border-b border-slate-200 dark:border-slate-800">
@@ -153,6 +244,20 @@ export default function App() {
         </div>
 
         {/* Tab Views */}
+        {activeTab === 'rollup' && isOversightUser && (
+          <RollupDashboardView key={`rollup_${user?.role}_${user?.scope_level}_${user?.scope_id}`} />
+        )}
+
+        {activeTab === 'onboarding' && isOfficerOrAdmin && !isHigherRole && (
+          <OnboardingWizardView
+            key={`onb_${activeGp?.id}_${gpVersion}`}
+            onDataChanged={() => {
+              fetchScoreAndMetrics();
+              setDataVersion((v) => v + 1);
+            }}
+          />
+        )}
+
         {activeTab === 'scorecard' && (
           <div className="space-y-8">
             <div className="flex items-center justify-between">
@@ -165,7 +270,7 @@ export default function App() {
                 </p>
               </div>
 
-              {canEnterData && (
+              {canEnterIndicatorData && (
                 <button
                   onClick={() => openDataEntry(null)}
                   className="hidden sm:inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-900 font-bold text-xs shadow-md transition-all"
@@ -176,7 +281,7 @@ export default function App() {
               )}
             </div>
 
-            {loading ? (
+            {loading && metrics.length === 0 ? (
               <div className="text-center py-16 text-slate-400">Loading indicators...</div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -187,20 +292,11 @@ export default function App() {
                     onSelect={(m) => setSelectedMetric(m)}
                     onEnterData={(m) => openDataEntry(m)}
                     onUploadEvidence={(m) => openEvidenceUpload(m)}
+                    onAskAI={(m) => handleAskAI(m)}
                   />
                 ))}
               </div>
             )}
-
-            {/* Inlined Priority Gaps Preview inside Scorecard */}
-            <div className="pt-6 border-t border-slate-200 dark:border-slate-800">
-              <PriorityGapsSection 
-                metrics={metrics}
-                onSelectIndicator={(m) => setSelectedMetric(m)}
-                onOpenDataEntry={(m) => openDataEntry(m)}
-                onOpenEvidence={(m) => openEvidenceUpload(m)}
-              />
-            </div>
           </div>
         )}
 
@@ -210,6 +306,7 @@ export default function App() {
             onSelectIndicator={(m) => setSelectedMetric(m)}
             onOpenDataEntry={(m) => openDataEntry(m)}
             onOpenEvidence={(m) => openEvidenceUpload(m)}
+            onAskAI={(m) => handleAskAI(m)}
             onOpenCreateTask={(m) => {
               setCreateTaskIndicator(m);
               setCreateTaskModalOpen(true);
@@ -219,29 +316,45 @@ export default function App() {
 
         {activeTab === 'tasks' && (
           <TasksRemedialView 
+            key={`tasks_${activeGp?.id}_${gpVersion}_${dataVersion}`}
             metrics={metrics}
             initialIndicator={createTaskIndicator}
           />
         )}
 
+        {activeTab === 'insights' && (
+          <AIInsightsView key={`insights_${activeGp?.id}_${gpVersion}_${dataVersion}`} onTasksChanged={fetchScoreAndMetrics} />
+        )}
+
         {activeTab === 'evidence' && (
           <EvidenceGalleryView 
+            key={`ev_${activeGp?.id}_${gpVersion}`}
             onOpenUpload={() => openEvidenceUpload(null)}
             onEvidenceVerified={fetchScoreAndMetrics}
           />
         )}
 
-        {activeTab === 'map' && <WaterMap />}
-        {activeTab === 'households' && <HouseholdsView />}
-        {activeTab === 'supply' && <CoverageGapView />}
-        {activeTab === 'billing' && <BillingDashboardView />}
-        {activeTab === 'meetings' && <PublicDecisionTrackerView />}
-        {activeTab === 'testing' && <WaterTestingView onTestLogged={fetchScoreAndMetrics} />}
-        {activeTab === 'budget' && <WaterBudgetView />}
-        {activeTab === 'grievance' && <GrievanceView />}
-        {activeTab === 'audit' && isOfficerOrAdmin && <AuditLogView />}
+        {activeTab === 'map' && <WaterMap key={`map_${activeGp?.id}_${gpVersion}_${dataVersion}`} />}
+        {activeTab === 'households' && <HouseholdsView key={`hh_${activeGp?.id}_${gpVersion}_${dataVersion}`} />}
+        {activeTab === 'supply' && <CoverageGapView key={`cov_${activeGp?.id}_${gpVersion}_${dataVersion}`} />}
+        {activeTab === 'billing' && <BillingDashboardView key={`bill_${activeGp?.id}_${gpVersion}`} />}
+        {activeTab === 'meetings' && <PublicDecisionTrackerView key={`mtg_${activeGp?.id}_${gpVersion}`} />}
+        {activeTab === 'testing' && <WaterTestingView key={`test_${activeGp?.id}_${gpVersion}`} onTestLogged={fetchScoreAndMetrics} />}
+        {activeTab === 'budget' && <WaterBudgetView key={`bud_${activeGp?.id}_${gpVersion}`} />}
+        {activeTab === 'grievance' && <GrievanceView key={`grv_${activeGp?.id}_${gpVersion}`} />}
+        {activeTab === 'audit' && isOfficerOrAdmin && <AuditLogView key={`audit_${activeGp?.id}_${gpVersion}_${dataVersion}`} />}
+        {activeTab === 'settings' && (isOfficerOrAdmin || user?.role === 'state_admin') && (
+          <SettingsAdminView
+            key={`settings_${activeGp?.id}_${gpVersion}_${user?.role}`}
+            onSettingsUpdated={() => {
+              fetchScoreAndMetrics();
+              setDataVersion((v) => v + 1);
+            }}
+          />
+        )}
 
       </main>
+      )}
 
       {/* Indicator Detail & Verification Modal */}
       {selectedMetric && (
@@ -256,6 +369,7 @@ export default function App() {
             setSelectedMetric(null);
             openEvidenceUpload(m);
           }}
+          onAskAI={(m) => handleAskAI(m)}
         />
       )}
 
@@ -304,6 +418,13 @@ export default function App() {
         />
       )}
 
+      {registerGpModalOpen && (
+        <GPRegistrationModal
+          onClose={() => setRegisterGpModalOpen(false)}
+          onRegistered={() => setDataVersion((v) => v + 1)}
+        />
+      )}
+
       {/* Configurable Weights Modal */}
       {weightModalOpen && (
         <WeightConfigModal
@@ -333,6 +454,14 @@ export default function App() {
         <PrivacyNoticeModal
           isOpen={privacyModalOpen}
           onClose={() => setPrivacyModalOpen(false)}
+        />
+      )}
+
+      {/* Multi-GP Admin Management Console */}
+      {adminGpModalOpen && (
+        <AdminGPModal
+          isOpen={adminGpModalOpen}
+          onClose={() => setAdminGpModalOpen(false)}
         />
       )}
 
@@ -420,7 +549,7 @@ export default function App() {
       <footer className="mt-16 py-8 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 text-center text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4">
           <p>
-            <strong>JalSetu</strong> • Pilot Village: Karasangal Gram Panchayat, Kundrathur block, Kancheepuram, Tamil Nadu.
+            <strong>JalSetu</strong> • {activeGp?.name || 'Karasangal Gram Panchayat'} (LGD {activeGp?.lgd_code || '224150'}), {activeGp?.block_name || 'Kundrathur'} block, {activeGp?.district_name || 'Kancheepuram'}, {activeGp?.state_name || 'Tamil Nadu'}.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-4 text-xs">
             <button
@@ -450,6 +579,20 @@ export default function App() {
           </p>
         </div>
       </footer>
+
+      {/* Floating Phase 9C AI Assistant Button & Panel */}
+      <AssistantPanel
+        isOpen={assistantOpen}
+        onOpen={() => setAssistantOpen(true)}
+        onClose={() => setAssistantOpen(false)}
+        preloadedPrompt={assistantPrompt}
+        onClearPreloadedPrompt={() => setAssistantPrompt('')}
+        onNavigateTab={(tab) => setActiveTab(tab)}
+        onDataChanged={() => {
+          setDataVersion((v) => v + 1);
+          fetchScoreAndMetrics();
+        }}
+      />
 
     </div>
   );

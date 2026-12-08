@@ -239,7 +239,7 @@ def test_sms_whatsapp_reminders_stub(client: TestClient, worker_token: str):
     data_en = res_en.json()
     assert data_en["total_sent"] > 0
     assert data_en["channel"] == "sms"
-    assert "Karasangal GP" in data_en["dispatched_reminders"][0]["message_text"]
+    assert "Karasangal Gram Panchayat" in data_en["dispatched_reminders"][0]["message_text"]
 
     # Send WhatsApp reminders in Tamil
     res_ta = client.post(
@@ -250,4 +250,5 @@ def test_sms_whatsapp_reminders_stub(client: TestClient, worker_token: str):
     assert res_ta.status_code == 200
     data_ta = res_ta.json()
     assert data_ta["channel"] == "whatsapp"
-    assert "காரசங்கால்" in data_ta["dispatched_reminders"][0]["message_text"]
+    assert "Karasangal Gram Panchayat" in data_ta["dispatched_reminders"][0]["message_text"]
+    assert "கிராம ஊராட்சி" in data_ta["dispatched_reminders"][0]["message_text"] or "குடிநீர்" in data_ta["dispatched_reminders"][0]["message_text"]

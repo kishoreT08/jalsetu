@@ -26,12 +26,19 @@ from sqlalchemy import text, inspect
 from app.core.config import settings
 from app.core.database import engine, Base, SessionLocal
 from app.models.models import (
-    GramPanchayat, User, WaterSource, WaterBody, Household, Indicator,
+    State, District, Block, GramPanchayat, User, UserGPAccess, StoredFile,
+    WaterSource, WaterBody, Household, Indicator,
     IndicatorDataPoint, IndicatorStatusLog, Task, Evidence, Bill, Payment,
     Meeting, MeetingDecision, Complaint, FtkTest, SupplyCheck, AuditLog,
     WaterTariffConfig, HouseholdWaterBill, HouseholdWaterPayment,
     BillingReminderLog, TaskNotification, FeederChannel, BlockageReport,
-    WaterQualityAlert, WaterTestingReminder, DailySupplyVerification
+    WaterQualityAlert, WaterTestingReminder, DailySupplyVerification,
+    WaterLevelLog, RainfallConfig, AssistantNote, AIPendingAction,
+    PublicBuilding, WaterBudgetApproval, AIFeedback,
+    GPTheme4Summary, HierarchyRollupSummary, GPScoreSnapshot,
+    LgdDirectoryEntry, OtpVerification, GPRegistrationRequest,
+    DataImportBatch, DataImportItem,
+    ScopedSettingVersion, TranslationOverride
 )
 from app.services.audit_service import log_audit_event
 
@@ -43,8 +50,13 @@ BACKUP_ROOT_DIR = (
 
 # Ordered tables for proper FK restore order (parents first on insert, reverse on wipe)
 ORDERED_MODELS = [
+    State,
+    District,
+    Block,
     GramPanchayat,
     User,
+    UserGPAccess,
+    StoredFile,
     WaterSource,
     WaterBody,
     FeederChannel,
@@ -70,7 +82,24 @@ ORDERED_MODELS = [
     WaterQualityAlert,
     WaterTestingReminder,
     DailySupplyVerification,
+    WaterLevelLog,
+    RainfallConfig,
+    AssistantNote,
+    AIPendingAction,
+    PublicBuilding,
+    WaterBudgetApproval,
+    AIFeedback,
     AuditLog,
+    GPTheme4Summary,
+    HierarchyRollupSummary,
+    GPScoreSnapshot,
+    LgdDirectoryEntry,
+    OtpVerification,
+    GPRegistrationRequest,
+    DataImportBatch,
+    DataImportItem,
+    ScopedSettingVersion,
+    TranslationOverride,
 ]
 
 

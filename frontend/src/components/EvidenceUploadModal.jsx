@@ -8,7 +8,10 @@ import { API_BASE } from '../config';
 
 export default function EvidenceUploadModal({ metrics = [], initialMetric, initialIndicator, onClose, onEvidenceUploaded }) {
   const { t, i18n } = useTranslation();
-  const { user, canUploadEvidence } = useAuth();
+  const { user, canUploadEvidence, activeGp } = useAuth();
+  const baseLat = activeGp?.latitude || 12.9157;
+  const baseLon = activeGp?.longitude || 80.0463;
+  const baseLabel = activeGp?.name || 'Gram Panchayat';
 
   const preselected = initialMetric || initialIndicator;
   const [indicatorCode, setIndicatorCode] = useState(
@@ -16,9 +19,9 @@ export default function EvidenceUploadModal({ metrics = [], initialMetric, initi
   );
   const [title, setTitle] = useState('');
   const [evidenceType, setEvidenceType] = useState('geo_tagged_image');
-  const [latitude, setLatitude] = useState(12.9157);
-  const [longitude, setLongitude] = useState(80.0463);
-  const [gpsStatus, setGpsStatus] = useState('Default: Karasangal Gram Panchayat (12.9157, 80.0463)');
+  const [latitude, setLatitude] = useState(baseLat);
+  const [longitude, setLongitude] = useState(baseLon);
+  const [gpsStatus, setGpsStatus] = useState(`Default: ${baseLabel} (${baseLat}, ${baseLon})`);
   const [detectingGps, setDetectingGps] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState('');
@@ -36,7 +39,7 @@ export default function EvidenceUploadModal({ metrics = [], initialMetric, initi
 
   const handleDetectGPS = () => {
     if (!navigator.geolocation) {
-      setGpsStatus('Geolocation not supported by browser. Using Karasangal GP baseline.');
+      setGpsStatus(`Geolocation not supported by browser. Using ${baseLabel} baseline.`);
       return;
     }
     setDetectingGps(true);
@@ -51,10 +54,10 @@ export default function EvidenceUploadModal({ metrics = [], initialMetric, initi
         setDetectingGps(false);
       },
       (err) => {
-        console.warn('GPS location error, falling back to Karasangal coordinates', err);
-        setLatitude(12.9157);
-        setLongitude(80.0463);
-        setGpsStatus('GPS permission denied / unavailable. Set to Karasangal GP (12.9157, 80.0463).');
+        console.warn('GPS location error, falling back to GP baseline coordinates', err);
+        setLatitude(baseLat);
+        setLongitude(baseLon);
+        setGpsStatus(`GPS permission denied / unavailable. Set to ${baseLabel} (${baseLat}, ${baseLon}).`);
         setDetectingGps(false);
       },
       { enableHighAccuracy: true, timeout: 8000 }

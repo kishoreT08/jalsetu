@@ -23,6 +23,10 @@ from app.schemas.schemas import (
     TaskResponse, TaskNotificationResponse
 )
 from app.api.deps import get_current_user, get_current_user_optional, require_roles
+from app.core.tenant import (
+    TenantContext, get_tenant_context, require_authenticated_tenant,
+    scoped_query, get_scoped_or_404
+)
 from app.services.audit_service import log_audit_event
 
 router = APIRouter()
@@ -91,12 +95,15 @@ def get_tasks(
     assigned_to_id: Optional[int] = Query(None, description="Filter by assignee user ID"),
     priority: Optional[str] = Query(None, description="Filter by priority"),
     overdue_only: Optional[bool] = Query(False, description="Filter overdue tasks"),
-    db: Session = Depends(get_db)
+    skip: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=1000),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """
-    Lists tasks with optional filtering by indicator, status, assignee, or overdue state.
+    Lists tasks strictly within the active Gram Panchayat.
     """
-    query = db.query(Task)
+    query = scoped_query(db, Task, tenant.gp_id)
 
     if indicator_code:
         ind = db.query(Indicator).filter(Indicator.code == indicator_code).first()
@@ -114,7 +121,7 @@ def get_tasks(
     if priority:
         query = query.filter(Task.priority == priority)
 
-    tasks = query.order_by(desc(Task.created_at)).all()
+    tasks = query.order_by(desc(Task.created_at)).offset(skip).limit(limit).all()
 
     results = []
     for t in tasks:
@@ -130,15 +137,13 @@ def get_tasks(
 def create_task(
     payload: TaskCreate,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
     current_user: User = Depends(require_roles(["panchayat_officer", "admin", "field_worker"]))
 ):
     """
-    When an indicator gap exists, let an Officer create a task,
-    assign it to a Field Worker or VWSC member with a deadline.
-    Notifies the assignee and logs an audit trail event.
+    When an indicator gap exists, let an Officer create a task within the active GP.
     """
-    gp = db.query(GramPanchayat).first()
-    gp_id = gp.id if gp else 1
+    gp_id = tenant.gp_id
 
     # Resolve indicator
     ind_id = payload.indicator_id
@@ -148,10 +153,10 @@ def create_task(
             ind_id = ind.id
     ind = db.query(Indicator).filter(Indicator.id == ind_id).first() if ind_id else None
 
-    # Validate assignee
-    assignee = db.query(User).filter(User.id == payload.assigned_to_id).first()
+    # Validate assignee belongs to the active GP
+    assignee = scoped_query(db, User, gp_id).filter(User.id == payload.assigned_to_id).first()
     if not assignee:
-        raise HTTPException(status_code=404, detail="Assignee user not found")
+        raise HTTPException(status_code=404, detail="Assignee user not found in active Gram Panchayat")
 
     new_task = Task(
         gp_id=gp_id,
@@ -169,6 +174,7 @@ def create_task(
 
     # Notify assignee
     notification = TaskNotification(
+        gp_id=gp_id,
         task_id=new_task.id,
         recipient_id=assignee.id,
         notification_type="task_assigned",
@@ -183,6 +189,7 @@ def create_task(
     # Immutable Audit Log Trail
     log_audit_event(
         db=db,
+        gp_id=gp_id,
         performed_by=current_user,
         action="CREATE_TASK",
         entity_type="Task",
@@ -195,19 +202,20 @@ def create_task(
 
 @router.get("/assignees", response_model=List[Dict[str, Any]])
 def get_potential_assignees(
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """
-    Returns list of eligible assignees (Field Workers, VWSC members, Residents) for task assignment.
+    Returns list of eligible assignees within the active Gram Panchayat.
     """
-    users = db.query(User).filter(User.is_active == True).all()
+    users = scoped_query(db, User, tenant.gp_id).filter(User.is_active == True).all()
     return [
         {
             "id": u.id,
             "username": u.username,
             "full_name": u.full_name,
             "role": u.role,
-            "phone": u.phone or "9840112233",
+            "phone": u.phone or "N/A",
             "ward_no": u.ward_no
         }
         for u in users
@@ -217,11 +225,10 @@ def get_potential_assignees(
 @router.get("/{task_id}", response_model=TaskResponse)
 def get_task_detail(
     task_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
-    task = db.query(Task).filter(Task.id == task_id).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
+    task = get_scoped_or_404(db, Task, task_id, tenant.gp_id, label="Task")
     return format_task_response(task, db)
 
 
@@ -230,16 +237,13 @@ def submit_task_proof(
     task_id: int,
     payload: TaskProofSubmit,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
     current_user: User = Depends(get_current_user)
 ):
     """
-    Assignee submits after-work geotagged photo proof with GPS coordinates and remarks.
-    Sets status to 'submitted_for_review'.
-    Notifies the Officer and creates an audit trail entry.
+    Assignee submits after-work geotagged photo proof strictly within active GP.
     """
-    task = db.query(Task).filter(Task.id == task_id).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
+    task = get_scoped_or_404(db, Task, task_id, tenant.gp_id, label="Task")
 
     if not payload.file_url:
         raise HTTPException(status_code=400, detail="After-work photo URL/file is required to close a task.")
@@ -278,6 +282,7 @@ def submit_task_proof(
         officer_recipient_id = officer.id if officer else current_user.id
 
     notification = TaskNotification(
+        gp_id=task.gp_id,
         task_id=task.id,
         recipient_id=officer_recipient_id,
         notification_type="proof_submitted",
@@ -292,6 +297,7 @@ def submit_task_proof(
     # Immutable Audit Log Trail
     log_audit_event(
         db=db,
+        gp_id=task.gp_id,
         performed_by=current_user,
         action="SUBMIT_TASK_PROOF",
         entity_type="Task",
@@ -307,16 +313,13 @@ def approve_task(
     task_id: int,
     payload: TaskApproval,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
     current_user: User = Depends(require_roles(["panchayat_officer", "admin"]))
 ):
     """
-    Officer verifies after-work geotagged photo and officially approves / closes the task.
-    Requires after-work geotagged evidence.
-    Notifies the assignee and logs the audit trail.
+    Officer verifies after-work geotagged photo and officially approves / closes the task within active GP.
     """
-    task = db.query(Task).filter(Task.id == task_id).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
+    task = get_scoped_or_404(db, Task, task_id, tenant.gp_id, label="Task")
 
     if not task.after_work_evidence_id:
         raise HTTPException(
@@ -340,6 +343,7 @@ def approve_task(
     # Notify assignee
     if task.assigned_to_id:
         notification = TaskNotification(
+            gp_id=task.gp_id,
             task_id=task.id,
             recipient_id=task.assigned_to_id,
             notification_type="task_approved",
@@ -355,6 +359,7 @@ def approve_task(
     # Immutable Audit Log Trail
     log_audit_event(
         db=db,
+        gp_id=task.gp_id,
         performed_by=current_user,
         action="APPROVE_TASK",
         entity_type="Task",
@@ -370,16 +375,13 @@ def reject_task(
     task_id: int,
     payload: TaskRejection,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
     current_user: User = Depends(require_roles(["panchayat_officer", "admin"]))
 ):
     """
-    Officer rejects the work with a specified reason.
-    Task returns to the assignee for rework with status 'rejected'.
-    Notifies the assignee and logs the audit trail.
+    Officer rejects the work within active GP and returns it for rework.
     """
-    task = db.query(Task).filter(Task.id == task_id).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
+    task = get_scoped_or_404(db, Task, task_id, tenant.gp_id, label="Task")
 
     if not payload.rejection_reason or not payload.rejection_reason.strip():
         raise HTTPException(status_code=400, detail="Rejection reason is mandatory when returning work to assignee.")
@@ -393,6 +395,7 @@ def reject_task(
     # Notify assignee
     if task.assigned_to_id:
         notification = TaskNotification(
+            gp_id=task.gp_id,
             task_id=task.id,
             recipient_id=task.assigned_to_id,
             notification_type="task_rejected",
@@ -408,6 +411,7 @@ def reject_task(
     # Immutable Audit Log Trail
     log_audit_event(
         db=db,
+        gp_id=task.gp_id,
         performed_by=current_user,
         action="REJECT_TASK",
         entity_type="Task",
@@ -421,12 +425,13 @@ def reject_task(
 @router.get("/notifications/my", response_model=List[TaskNotificationResponse])
 def get_my_notifications(
     current_user: User = Depends(get_current_user),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
     db: Session = Depends(get_db)
 ):
     """
-    Returns notifications for the current authenticated user (Field Worker or Officer).
+    Returns notifications for the current authenticated user strictly within active GP.
     """
-    notifications = db.query(TaskNotification).filter(
+    notifications = scoped_query(db, TaskNotification, tenant.gp_id).filter(
         TaskNotification.recipient_id == current_user.id
     ).order_by(desc(TaskNotification.created_at)).all()
 

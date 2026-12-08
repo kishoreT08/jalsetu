@@ -3,6 +3,7 @@ import { test, expect } from '@playwright/test';
 test.describe('PAI Theme 4: Roles, Indicator Data Entry, Geotagged Evidence & Gaps', () => {
 
   test.beforeEach(async ({ page }) => {
+    await page.setExtraHTTPHeaders({ 'X-Test-Bypass-Rate-Limit': 'true' });
     await page.goto('/');
     const enBtn = page.getByRole('button', { name: 'EN', exact: true });
     if (await enBtn.isVisible()) {
@@ -11,26 +12,30 @@ test.describe('PAI Theme 4: Roles, Indicator Data Entry, Geotagged Evidence & Ga
     await page.waitForLoadState('networkidle');
   });
 
-  test('Field Worker enters indicator data and Theme 4 dashboard updates in real time', async ({ page }) => {
-    // 1. Switch role to Field Worker via Navbar
+  test('Only Authorities (Panchayat Officer) can enter indicator data; Resident and Field Worker cannot', async ({ page }) => {
+    // 0. Default Resident sees no indicator Record Data buttons
+    await expect(page.getByRole('button', { name: /Record Field Data|Record Data/i })).not.toBeVisible();
+
+    // 1. Switch role to Field Worker via Navbar -> still CANNOT enter indicator data
     await page.locator('header').getByRole('button', { name: /Resident|Field Worker|Officer|Admin/i }).click();
     await expect(page.getByText('1-Click Role Switcher')).toBeVisible();
-
-    // Click Field Worker
     await page.getByRole('button', { name: /Field Worker/i }).click();
-
-    // Verify badge updated to Field Worker
     await expect(page.locator('header').getByText('Field Worker')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Record Field Data|Record Data/i })).not.toBeVisible();
 
-    // 2. Open Data Entry Modal
-    const recordBtn = page.getByRole('button', { name: /Record Field Data|Record Data/i }).first();
+    // 2. Switch role to Panchayat Officer (Authority) -> CAN enter data on each indicator card
+    await page.locator('header').getByRole('button', { name: /Field Worker/i }).click();
+    await page.getByRole('button', { name: /Panchayat Officer/i }).click();
+    await expect(page.locator('header').getByText(/Panchayat Officer/i)).toBeVisible();
+
+    // Open Data Entry Modal from IND_02 card
+    const recordBtn = page.getByTestId('record-data-IND_02');
     await expect(recordBtn).toBeVisible();
     await recordBtn.click();
 
     await expect(page.getByRole('heading', { name: /Record Indicator Field Data/i })).toBeVisible();
 
-    // 3. Fill in data entry form
-    // Select IND_02 (Households with Tap Water)
+    // 3. Fill in data entry form for IND_02
     const indicatorSelect = page.locator('select').first();
     await indicatorSelect.selectOption('IND_02');
 

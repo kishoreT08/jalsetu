@@ -6,7 +6,8 @@ from app.core.database import get_db
 from app.models.models import GramPanchayat, Indicator, IndicatorDataPoint, WaterSource, WaterBody, User, UserRole
 from app.schemas.schemas import GramPanchayatResponse
 from app.services.scoring_service import compute_composite_pai_score, recalculate_gp_metrics
-from app.api.deps import get_current_user_optional, require_roles
+from app.api.deps import forbid_higher_role_household_pii, get_current_user_optional, require_roles
+from app.core.tenant import TenantContext, get_tenant_context, scoped_query
 from app.services.reports_export_service import (
     generate_indicator_summary_excel, generate_indicator_summary_pdf,
     generate_bills_recovery_excel, generate_bills_recovery_pdf,
@@ -19,10 +20,13 @@ router = APIRouter()
 # ==================== DOWNLOADABLE EXCEL & PDF REPORTS ====================
 
 @router.get("/indicators/excel")
-def download_indicator_summary_excel(gp_id: int = 1, db: Session = Depends(get_db)):
-    """Downloads formatted Excel workbook of PAI Theme 4 10 indicators."""
-    buf = generate_indicator_summary_excel(db, gp_id=gp_id)
-    filename = f"JalSetu_PAI_Theme4_Indicator_Summary_{gp_id}.xlsx"
+def download_indicator_summary_excel(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Downloads formatted Excel workbook of PAI Theme 4 10 indicators for active GP."""
+    buf = generate_indicator_summary_excel(db, gp_id=tenant.gp_id)
+    filename = f"JalSetu_PAI_Theme4_Indicator_Summary_{tenant.gp_code}.xlsx"
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -30,10 +34,13 @@ def download_indicator_summary_excel(gp_id: int = 1, db: Session = Depends(get_d
     )
 
 @router.get("/indicators/pdf")
-def download_indicator_summary_pdf(gp_id: int = 1, db: Session = Depends(get_db)):
-    """Downloads publication-quality PDF summary of PAI Theme 4 indicators."""
-    buf = generate_indicator_summary_pdf(db, gp_id=gp_id)
-    filename = f"JalSetu_PAI_Theme4_Indicator_Summary_{gp_id}.pdf"
+def download_indicator_summary_pdf(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Downloads publication-quality PDF summary of PAI Theme 4 indicators for active GP."""
+    buf = generate_indicator_summary_pdf(db, gp_id=tenant.gp_id)
+    filename = f"JalSetu_PAI_Theme4_Indicator_Summary_{tenant.gp_code}.pdf"
     return StreamingResponse(
         buf,
         media_type="application/pdf",
@@ -42,14 +49,16 @@ def download_indicator_summary_pdf(gp_id: int = 1, db: Session = Depends(get_db)
 
 @router.get("/bills-recovery/excel")
 def download_bills_recovery_excel(
-    gp_id: int = 1,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
     current_user: Optional[User] = Depends(get_current_user_optional)
 ):
-    """Downloads Bills and Recovery Excel workbook. Masks names for public; full for officers."""
+    """Downloads Bills and Recovery Excel workbook scoped strictly to active GP."""
+    if current_user:
+        forbid_higher_role_household_pii(current_user)
     is_officer = current_user and current_user.role in [UserRole.PANCHAYAT_OFFICER.value, UserRole.ADMIN.value]
-    buf = generate_bills_recovery_excel(db, gp_id=gp_id, is_officer=is_officer)
-    filename = f"JalSetu_Bills_Recovery_Report_{gp_id}.xlsx"
+    buf = generate_bills_recovery_excel(db, gp_id=tenant.gp_id, is_officer=is_officer)
+    filename = f"JalSetu_Bills_Recovery_Report_{tenant.gp_code}.xlsx"
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -58,14 +67,16 @@ def download_bills_recovery_excel(
 
 @router.get("/bills-recovery/pdf")
 def download_bills_recovery_pdf(
-    gp_id: int = 1,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
     current_user: Optional[User] = Depends(get_current_user_optional)
 ):
-    """Downloads Bills and Recovery PDF audit report."""
+    """Downloads Bills and Recovery PDF audit report scoped strictly to active GP."""
+    if current_user:
+        forbid_higher_role_household_pii(current_user)
     is_officer = current_user and current_user.role in [UserRole.PANCHAYAT_OFFICER.value, UserRole.ADMIN.value]
-    buf = generate_bills_recovery_pdf(db, gp_id=gp_id, is_officer=is_officer)
-    filename = f"JalSetu_Bills_Recovery_Report_{gp_id}.pdf"
+    buf = generate_bills_recovery_pdf(db, gp_id=tenant.gp_id, is_officer=is_officer)
+    filename = f"JalSetu_Bills_Recovery_Report_{tenant.gp_code}.pdf"
     return StreamingResponse(
         buf,
         media_type="application/pdf",
@@ -73,10 +84,13 @@ def download_bills_recovery_pdf(
     )
 
 @router.get("/gram-sabha-decisions/excel")
-def download_gram_sabha_decisions_excel(gp_id: int = 1, db: Session = Depends(get_db)):
+def download_gram_sabha_decisions_excel(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
     """Downloads Gram Sabha Decisions & Carryover tracker in Excel."""
-    buf = generate_gram_sabha_decisions_excel(db, gp_id=gp_id)
-    filename = f"JalSetu_Gram_Sabha_Decisions_{gp_id}.xlsx"
+    buf = generate_gram_sabha_decisions_excel(db, gp_id=tenant.gp_id)
+    filename = f"JalSetu_Gram_Sabha_Decisions_{tenant.gp_code}.xlsx"
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -84,10 +98,13 @@ def download_gram_sabha_decisions_excel(gp_id: int = 1, db: Session = Depends(ge
     )
 
 @router.get("/gram-sabha-decisions/pdf")
-def download_gram_sabha_decisions_pdf(gp_id: int = 1, db: Session = Depends(get_db)):
+def download_gram_sabha_decisions_pdf(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
     """Downloads Gram Sabha Decisions & Carryover tracker in PDF."""
-    buf = generate_gram_sabha_decisions_pdf(db, gp_id=gp_id)
-    filename = f"JalSetu_Gram_Sabha_Decisions_{gp_id}.pdf"
+    buf = generate_gram_sabha_decisions_pdf(db, gp_id=tenant.gp_id)
+    filename = f"JalSetu_Gram_Sabha_Decisions_{tenant.gp_code}.pdf"
     return StreamingResponse(
         buf,
         media_type="application/pdf",
@@ -95,10 +112,13 @@ def download_gram_sabha_decisions_pdf(gp_id: int = 1, db: Session = Depends(get_
     )
 
 @router.get("/task-closure/excel")
-def download_task_closure_excel(gp_id: int = 1, db: Session = Depends(get_db)):
+def download_task_closure_excel(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
     """Downloads Task Closure & Field Verification Audit Trail in Excel."""
-    buf = generate_task_closure_audit_excel(db, gp_id=gp_id)
-    filename = f"JalSetu_Task_Closure_Audit_{gp_id}.xlsx"
+    buf = generate_task_closure_audit_excel(db, gp_id=tenant.gp_id)
+    filename = f"JalSetu_Task_Closure_Audit_{tenant.gp_code}.xlsx"
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -106,10 +126,13 @@ def download_task_closure_excel(gp_id: int = 1, db: Session = Depends(get_db)):
     )
 
 @router.get("/task-closure/pdf")
-def download_task_closure_pdf(gp_id: int = 1, db: Session = Depends(get_db)):
+def download_task_closure_pdf(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
     """Downloads Task Closure & Field Verification Audit Trail in PDF."""
-    buf = generate_task_closure_audit_pdf(db, gp_id=gp_id)
-    filename = f"JalSetu_Task_Closure_Audit_{gp_id}.pdf"
+    buf = generate_task_closure_audit_pdf(db, gp_id=tenant.gp_id)
+    filename = f"JalSetu_Task_Closure_Audit_{tenant.gp_code}.pdf"
     return StreamingResponse(
         buf,
         media_type="application/pdf",
@@ -124,36 +147,55 @@ def api_health(db: Session = Depends(get_db)):
     gp_count = db.query(GramPanchayat).count()
     return {"status": "ok", "version": "1.0.0", "db_connected": True, "gp_configured": gp_count > 0}
 
+
+@router.get("/health/metrics")
+def api_health_metrics(db: Session = Depends(get_db)):
+    """Lightweight operational monitoring metrics (no tenant PII)."""
+    import time
+    from app.core.rate_limiter import rate_limiter
+    from app.core.tenant_cache import tenant_cache
+    from app.models.models import GPTheme4Summary, HierarchyRollupSummary
+
+    t0 = time.perf_counter()
+    gp_count = db.query(GramPanchayat).count()
+    approved_gp_count = db.query(GramPanchayat).filter(GramPanchayat.status == "approved").count()
+    summary_count = db.query(GPTheme4Summary).count()
+    latest_rollup = (
+        db.query(HierarchyRollupSummary)
+        .order_by(HierarchyRollupSummary.computed_at.desc())
+        .first()
+    )
+    db_latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+    return {
+        "status": "ok",
+        "db_connected": True,
+        "db_latency_ms": db_latency_ms,
+        "gp_total": gp_count,
+        "gp_approved": approved_gp_count,
+        "rollup_summaries_count": summary_count,
+        "last_rollup_computed_at": latest_rollup.computed_at.isoformat() if latest_rollup and latest_rollup.computed_at else None,
+        "rate_limiter": rate_limiter.get_metrics(),
+        "tenant_cache": tenant_cache.stats(),
+    }
+
 @router.get("/panchayat", response_model=GramPanchayatResponse)
-def get_panchayat_details(db: Session = Depends(get_db)):
-    gp = db.query(GramPanchayat).filter(GramPanchayat.id == 1).first()
-    if not gp:
-        gp = GramPanchayat(
-            name="Karasangal Gram Panchayat",
-            lgd_code="224150",
-            block_name="Kundrathur",
-            district_name="Kancheepuram",
-            state_name="Tamil Nadu",
-            pincode="601301",
-            total_population=4200,
-            total_households=950,
-            total_wards=6,
-            latitude=12.9157,
-            longitude=80.0463
-        )
-        db.add(gp)
-        db.commit()
-        db.refresh(gp)
-    return gp
+def get_panchayat_details(
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    return tenant.gp
 
 @router.get("/water-budget")
-def get_water_budget(financial_year: str = "2024-2025", db: Session = Depends(get_db)):
+def get_water_budget(
+    financial_year: str = "2024-2025",
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
     """
-    Computes village water budgeting demand and supply balance sheet.
+    Computes village water budgeting demand and supply balance sheet for the active GP.
     Aligns with PAI Theme 4 Indicator 9 (Water Budgeting Done & Approved).
     """
-    gp = db.query(GramPanchayat).filter(GramPanchayat.id == 1).first()
-    pop = gp.total_population if gp else 4200
+    gp = tenant.gp
+    pop = gp.total_population if gp and gp.total_population else 4200
     
     # Domestic demand at Jal Jeevan Mission standard 55 LPCD (litres per capita per day)
     domestic_annual_ml = round((pop * 55 * 365) / 1_000_000, 2)
@@ -161,14 +203,14 @@ def get_water_budget(financial_year: str = "2024-2025", db: Session = Depends(ge
     agriculture_annual_ml = round(domestic_annual_ml * 1.8, 2)
     total_demand = round(domestic_annual_ml + livestock_annual_ml + agriculture_annual_ml, 2)
 
-    # Supply calculation from registered water bodies & sources
-    bodies = db.query(WaterBody).filter(WaterBody.gp_id == 1).all()
-    surface_storage_ml = sum((b.storage_capacity_mcft or 1.0) * 28.317 for b in bodies) # 1 mcft ~ 28.317 ML
-    surface_storage_ml = round(surface_storage_ml, 2) if surface_storage_ml > 0 else 65.4
+    # Supply calculation from registered water bodies & sources in active GP
+    bodies = scoped_query(db, WaterBody, tenant.gp_id).all()
+    surface_storage_ml = sum((b.storage_capacity_mcft or 1.0) * 28.317 for b in bodies)
+    surface_storage_ml = round(surface_storage_ml, 2)
 
-    sources = db.query(WaterSource).filter(WaterSource.gp_id == 1).all()
-    groundwater_yield_ml = round(len(sources) * 12.5, 2) if sources else 45.0
-    rainwater_harvest_ml = 18.5 # RWH collected from public buildings & tanks
+    sources = scoped_query(db, WaterSource, tenant.gp_id).all()
+    groundwater_yield_ml = round(len(sources) * 12.5, 2)
+    rainwater_harvest_ml = 18.5 if (bodies or sources) else 0.0
 
     total_supply = round(surface_storage_ml + groundwater_yield_ml + rainwater_harvest_ml, 2)
     net_surplus_deficit = round(total_supply - total_demand, 2)
@@ -180,13 +222,15 @@ def get_water_budget(financial_year: str = "2024-2025", db: Session = Depends(ge
     ]
 
     supply_list = [
-        {"category": "Surface Water (Karasangal Periya Eri & Ponds)", "quantity_million_litres": surface_storage_ml, "demand_supply_type": "supply", "percentage": round((surface_storage_ml/total_supply)*100, 1) if total_supply else 0, "remarks": f"Effective storage across {len(bodies)} community water bodies"},
+        {"category": f"Surface Water ({gp.name} Water Bodies & Ponds)", "quantity_million_litres": surface_storage_ml, "demand_supply_type": "supply", "percentage": round((surface_storage_ml/total_supply)*100, 1) if total_supply else 0, "remarks": f"Effective storage across {len(bodies)} community water bodies"},
         {"category": "Groundwater (Borewells & Open Wells)", "quantity_million_litres": groundwater_yield_ml, "demand_supply_type": "supply", "percentage": round((groundwater_yield_ml/total_supply)*100, 1) if total_supply else 0, "remarks": f"Yield from {len(sources)} public drinking water sources"},
         {"category": "Rainwater Harvesting Systems", "quantity_million_litres": rainwater_harvest_ml, "demand_supply_type": "supply", "percentage": round((rainwater_harvest_ml/total_supply)*100, 1) if total_supply else 0, "remarks": "Recharge structures on Panchayat buildings & schools"}
     ]
 
     return {
-        "panchayat_name": gp.name if gp else "Karasangal Gram Panchayat",
+        "panchayat_name": gp.name,
+        "lgd_code": gp.lgd_code,
+        "gp_code": gp.gp_code,
         "financial_year": financial_year,
         "is_approved_by_gram_sabha": True,
         "approval_date": "2024-08-15",
@@ -207,12 +251,15 @@ def get_water_budget(financial_year: str = "2024-2025", db: Session = Depends(ge
     }
 
 @router.get("/gram-sabha-summary")
-def get_gram_sabha_resolution(gp_id: int = 1, db: Session = Depends(get_db)):
-    """Generates official summary for Gram Sabha deliberation and PAI Theme 4 declaration."""
-    gp = db.query(GramPanchayat).filter(GramPanchayat.id == gp_id).first()
-    recalculate_gp_metrics(db, gp_id)
+def get_gram_sabha_resolution(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Generates official summary for Gram Sabha deliberation and PAI Theme 4 declaration for active GP."""
+    gp = tenant.gp
+    recalculate_gp_metrics(db, tenant.gp_id)
     
-    data_points = db.query(IndicatorDataPoint).filter(IndicatorDataPoint.gp_id == gp_id).all()
+    data_points = scoped_query(db, IndicatorDataPoint, tenant.gp_id).all()
     indicators = db.query(Indicator).order_by(Indicator.number).all()
     ind_dict = {i.id: i for i in indicators}
     
@@ -245,10 +292,11 @@ def get_gram_sabha_resolution(gp_id: int = 1, db: Session = Depends(get_db)):
     summary_items.sort(key=lambda x: x["indicator_number"])
 
     return {
-        "panchayat_name": gp.name if gp else "Karasangal Gram Panchayat",
-        "block": gp.block_name if gp else "Kundrathur",
-        "district": gp.district_name if gp else "Kancheepuram",
-        "state": gp.state_name if gp else "Tamil Nadu",
+        "panchayat_name": gp.name,
+        "block": gp.block_name,
+        "district": gp.district_name,
+        "state": gp.state_name,
+        "lgd_code": gp.lgd_code,
         "theme": "LSDG Theme 4: Water Sufficient Panchayat (जल पर्याप्त पंचायत / நீர் போதுமான கிராம பஞ்சாயத்து)",
         "composite_score": score["normalized_score"],
         "star_rating": score["star_rating"],

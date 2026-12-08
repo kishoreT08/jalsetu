@@ -30,6 +30,7 @@ from app.models.models import (
     Meeting, MeetingDecision, HouseholdWaterBill, HouseholdWaterPayment,
     WaterTariffConfig, Household, Evidence
 )
+from app.core.tenant import build_tenant_context_for_gp
 from app.services.scoring_service import compute_composite_pai_score, recalculate_gp_metrics
 from app.api.billing import get_billing_dashboard, get_defaulter_list, get_or_create_tariff
 
@@ -102,7 +103,7 @@ def generate_indicator_summary_excel(db: Session, gp_id: int = 1) -> io.BytesIO:
     ind_dict = {i.id: i for i in indicators}
     score = compute_composite_pai_score(data_points, ind_dict)
 
-    subtitle = f"Pilot GP: {gp.name if gp else 'Karasangal GP'} (LGD: {gp.lgd_code if gp else '224150'}) • PAI Score: {score['normalized_score']}/100 ({score['star_rating']}★ {score['tier_label']})"
+    subtitle = f"GP: {gp.name if gp else f'GP #{gp_id}'} (LGD: {gp.lgd_code if gp else 'N/A'}) • PAI Score: {score['normalized_score']}/100 ({score['star_rating']}★ {score['tier_label']})"
     _style_excel_title(ws, "Annual Panchayat Advancement Index (PAI) Theme 4 Summary", subtitle, max_col=10)
 
     headers = [
@@ -187,9 +188,9 @@ def generate_indicator_summary_pdf(db: Session, gp_id: int = 1) -> io.BytesIO:
     score = compute_composite_pai_score(data_points, ind_dict)
 
     elements = [
-        Paragraph("GOVERNMENT OF TAMIL NADU • RURAL DEVELOPMENT & PANCHAYAT RAJ", sub_style),
-        Paragraph(f"JalSetu: PAI Theme 4 Annual Indicator Summary — {gp.name if gp else 'Karasangal GP'}", title_style),
-        Paragraph(f"Block: {gp.block_name if gp else 'Kundrathur'} | District: {gp.district_name if gp else 'Kancheepuram'} | PAI Score: {score['normalized_score']}/100 ({score['star_rating']}★ {score['tier_label']}) | Generated: {datetime.now().strftime('%d-%b-%Y %H:%M')}", sub_style),
+        Paragraph(f"GOVERNMENT OF {(gp.state_name or 'INDIA').upper()} • RURAL DEVELOPMENT & PANCHAYAT RAJ", sub_style),
+        Paragraph(f"JalSetu: PAI Theme 4 Annual Indicator Summary — {gp.name if gp else f'GP #{gp_id}'}", title_style),
+        Paragraph(f"Block: {gp.block_name if gp else '-'} | District: {gp.district_name if gp else '-'} | PAI Score: {score['normalized_score']}/100 ({score['star_rating']}★ {score['tier_label']}) | Generated: {datetime.now().strftime('%d-%b-%Y %H:%M')}", sub_style),
         Spacer(1, 14)
     ]
 
@@ -278,8 +279,9 @@ def generate_bills_recovery_excel(db: Session, gp_id: int = 1, is_officer: bool 
     ws_kpi = wb.active
     ws_kpi.title = "Revenue & KPIs"
 
-    kpis = get_billing_dashboard(db=db)
-    _style_excel_title(ws_kpi, "Household Water Charges & Recovery Report", f"Karasangal GP • Annual Water Supply Cost: ₹{kpis.annual_supply_cost:,.0f}", max_col=6)
+    tenant = build_tenant_context_for_gp(db, gp_id)
+    kpis = get_billing_dashboard(db=db, tenant=tenant)
+    _style_excel_title(ws_kpi, "Household Water Charges & Recovery Report", f"{tenant.gp_name} • Annual Water Supply Cost: ₹{kpis.annual_supply_cost:,.0f}", max_col=6)
 
     # Write KPI Summary Table
     ws_kpi.cell(row=5, column=1, value="FINANCIAL KPI SUMMARY").font = Font(bold=True, size=12, color=COLOR_PRIMARY)
@@ -323,7 +325,7 @@ def generate_bills_recovery_excel(db: Session, gp_id: int = 1, is_officer: bool 
         _style_excel_header(ws_def.cell(row=5, column=c), h)
 
     mock_user = type("MockUser", (), {"role": "panchayat_officer"})() if is_officer else None
-    defaulters = get_defaulter_list(ward_no=None, min_months_overdue=None, db=db, current_user=mock_user)
+    defaulters = get_defaulter_list(ward_no=None, min_months_overdue=None, db=db, current_user=mock_user, tenant=tenant)
     for r_idx, d in enumerate(defaulters, start=6):
         ws_def.cell(row=r_idx, column=1, value=d.house_id).alignment = Alignment(horizontal="center")
         ws_def.cell(row=r_idx, column=2, value=f"Ward {d.ward_no}").alignment = Alignment(horizontal="center")
@@ -350,14 +352,15 @@ def generate_bills_recovery_pdf(db: Session, gp_id: int = 1, is_officer: bool = 
     cell_style = ParagraphStyle('CellText', parent=styles['Normal'], fontSize=8, leading=10)
     cell_bold = ParagraphStyle('CellBold', parent=styles['Normal'], fontSize=8, leading=10, fontName='Helvetica-Bold')
 
-    kpis = get_billing_dashboard(db=db)
+    tenant = build_tenant_context_for_gp(db, gp_id)
+    kpis = get_billing_dashboard(db=db, tenant=tenant)
     mock_user = type("MockUser", (), {"role": "panchayat_officer"})() if is_officer else None
-    defaulters = get_defaulter_list(ward_no=None, min_months_overdue=None, db=db, current_user=mock_user)[:15]
+    defaulters = get_defaulter_list(ward_no=None, min_months_overdue=None, db=db, current_user=mock_user, tenant=tenant)[:15]
 
     elements = [
-        Paragraph("GOVERNMENT OF TAMIL NADU • RURAL DEVELOPMENT & PANCHAYAT RAJ", sub_style),
+        Paragraph(f"GOVERNMENT OF {(tenant.state_name or 'INDIA').upper()} • RURAL DEVELOPMENT & PANCHAYAT RAJ", sub_style),
         Paragraph("JalSetu: Household Water Charges & Revenue Recovery Audit", title_style),
-        Paragraph(f"Karasangal Gram Panchayat • Kundrathur Block • Generated on {datetime.now().strftime('%d-%b-%Y %H:%M')}", sub_style),
+        Paragraph(f"{tenant.gp_name} • {tenant.block_name} Block • Generated on {datetime.now().strftime('%d-%b-%Y %H:%M')}", sub_style),
         Spacer(1, 14),
         Paragraph("<b>1. Revenue & Cost Recovery Key Performance Indicators</b>", cell_bold),
         Spacer(1, 6)
@@ -512,8 +515,8 @@ def generate_gram_sabha_decisions_pdf(db: Session, gp_id: int = 1) -> io.BytesIO
     decisions = db.query(MeetingDecision).join(Meeting, MeetingDecision.meeting_id == Meeting.id).filter(Meeting.gp_id == gp_id).order_by(Meeting.meeting_date.desc()).all()
 
     elements = [
-        Paragraph("GOVERNMENT OF TAMIL NADU • RURAL DEVELOPMENT & PANCHAYAT RAJ", sub_style),
-        Paragraph(f"JalSetu: Gram Sabha Decisions & Public Action Tracker — {gp.name if gp else 'Karasangal GP'}", title_style),
+        Paragraph(f"GOVERNMENT OF {(gp.state_name or 'INDIA').upper() if gp else 'INDIA'} • RURAL DEVELOPMENT & PANCHAYAT RAJ", sub_style),
+        Paragraph(f"JalSetu: Gram Sabha Decisions & Public Action Tracker — {gp.name if gp else f'GP #{gp_id}'}", title_style),
         Paragraph(f"10-Indicator Action Agenda & Carryover Tracking • Generated on {datetime.now().strftime('%d-%b-%Y %H:%M')}", sub_style),
         Spacer(1, 14)
     ]
@@ -579,7 +582,7 @@ def generate_task_closure_audit_excel(db: Session, gp_id: int = 1) -> io.BytesIO
         proof_time = t.reviewed_at.strftime("%d-%b-%Y %H:%M") if t.reviewed_at else (t.submitted_at.strftime("%d-%b-%Y %H:%M") if t.submitted_at else (t.created_at.strftime("%d-%b-%Y") if t.created_at else ""))
         evidence = t.after_work_evidence
         gps = f"{evidence.latitude:.4f}, {evidence.longitude:.4f}" if (evidence and evidence.latitude) else "Verified on-site"
-        officer = "R. Karpagam (Panchayat Secretary)" if t.status == 'completed' else ("Pending Officer Approval" if t.status == 'submitted_for_review' else "In Progress")
+        officer = (t.reviewed_by.full_name if getattr(t, "reviewed_by", None) else "Panchayat Officer Approved") if t.status == 'completed' else ("Pending Officer Approval" if t.status == 'submitted_for_review' else "In Progress")
 
         ws.cell(row=current_row, column=1, value=f"TASK-{t.id:04d}").alignment = Alignment(horizontal="center")
         ws.cell(row=current_row, column=2, value=t.title)
@@ -621,8 +624,8 @@ def generate_task_closure_audit_pdf(db: Session, gp_id: int = 1) -> io.BytesIO:
     tasks = db.query(Task).filter(Task.gp_id == gp_id).order_by(Task.created_at.desc()).all()
 
     elements = [
-        Paragraph("GOVERNMENT OF TAMIL NADU • RURAL DEVELOPMENT & PANCHAYAT RAJ", sub_style),
-        Paragraph(f"JalSetu: Remedial Task Closure & Field Proof Audit Trail — {gp.name if gp else 'Karasangal GP'}", title_style),
+        Paragraph(f"GOVERNMENT OF {(gp.state_name or 'INDIA').upper() if gp else 'INDIA'} • RURAL DEVELOPMENT & PANCHAYAT RAJ", sub_style),
+        Paragraph(f"JalSetu: Remedial Task Closure & Field Proof Audit Trail — {gp.name if gp else f'GP #{gp_id}'}", title_style),
         Paragraph(f"Geotagged After-Work Photo Proofs and Officer Sign-Off Register • Generated on {datetime.now().strftime('%d-%b-%Y %H:%M')}", sub_style),
         Spacer(1, 14)
     ]
@@ -643,7 +646,7 @@ def generate_task_closure_audit_pdf(db: Session, gp_id: int = 1) -> io.BytesIO:
         assignee = t.assigned_to.full_name if t.assigned_to else "Field Worker"
         evidence = t.after_work_evidence
         gps = f"{evidence.latitude:.4f}, {evidence.longitude:.4f}" if (evidence and evidence.latitude) else "Verified on-site"
-        officer = "R. Karpagam (Secy)" if t.status == 'completed' else ("Pending Review" if t.status == 'submitted_for_review' else "Assigned")
+        officer = (t.reviewed_by.full_name if getattr(t, "reviewed_by", None) else "Officer Approved") if t.status == 'completed' else ("Pending Review" if t.status == 'submitted_for_review' else "Assigned")
 
         table_data.append([
             Paragraph(f"TASK-{t.id:04d}", cell_bold),

@@ -75,7 +75,7 @@ def test_input_validation_out_of_bounds_coordinates(client):
     }
     res = client.post("/api/v1/grievances", json=out_of_bounds_payload, headers={"X-Test-Bypass-Rate-Limit": "true"})
     assert res.status_code == 400
-    assert "Coordinates outside Karasangal GP" in res.json()["detail"]
+    assert "Coordinates outside valid geographic boundary" in res.json()["detail"]
 
 
 # ==============================================================================
@@ -110,16 +110,16 @@ def test_resident_rbac_restrictions(client, resident_token):
 def test_field_worker_rbac_permissions(client, worker_token):
     """
     Field Workers:
-    1. CAN enter indicator data
+    1. CANNOT enter indicator data (authority only)
     2. CAN upload evidence
     3. CANNOT approve tasks (must be done by officer)
     4. CANNOT change indicator scoring weights
     """
     headers = {"Authorization": f"Bearer {worker_token}", "X-Test-Bypass-Rate-Limit": "true"}
 
-    # 1. CAN enter indicator data
+    # 1. CANNOT enter indicator data
     res1 = client.post("/api/v1/indicators/data-entry", json={"indicator_code": "IND_03", "numerator_value": 8.0, "denominator_value": 8.0, "remarks": "Worker field update"}, headers=headers)
-    assert res1.status_code == 200
+    assert res1.status_code == 403
 
     # 2. CANNOT review/approve tasks
     res2 = client.post("/api/v1/tasks/1/approve", json={"review_notes": "Worker trying to approve own task"}, headers=headers)

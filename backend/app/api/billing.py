@@ -35,7 +35,14 @@ from app.schemas.schemas import (
     BillingSummaryResponse, WardDefaulterSummary, MonthlyBillingTrend,
     BillingReminderRequest, BillingReminderResponse
 )
-from app.api.deps import get_current_user_optional, require_roles
+from app.api.deps import get_current_user_optional, require_roles, forbid_higher_role_household_pii
+from app.core.tenant import (
+    TenantContext,
+    get_tenant_context,
+    require_authenticated_tenant,
+    scoped_query,
+    get_scoped_or_404,
+)
 from app.services.audit_service import log_audit_event
 from app.services.notification_service import dispatch_reminder_stub
 
@@ -54,15 +61,19 @@ def mask_name(name: str) -> str:
             masked_parts.append(part[0] + "*" * (len(part) - 2) + part[-1])
     return " ".join(masked_parts)
 
-def get_or_create_tariff(db: Session, gp_id: int = 1) -> WaterTariffConfig:
+def get_or_create_tariff(db: Session, gp_id: int, gp_name: Optional[str] = None) -> WaterTariffConfig:
     tariff = db.query(WaterTariffConfig).filter(WaterTariffConfig.gp_id == gp_id).first()
     if not tariff:
+        resolved_name = gp_name
+        if not resolved_name:
+            gp = db.query(GramPanchayat).filter(GramPanchayat.id == gp_id).first()
+            resolved_name = gp.name if gp else f"GP #{gp_id}"
         tariff = WaterTariffConfig(
             gp_id=gp_id,
-            tariff_name="Karasangal GP Standard Domestic Water Tariff",
+            tariff_name=f"{resolved_name} Standard Domestic Water Tariff",
             monthly_rate=60.0,
             commercial_rate=150.0,
-            annual_supply_cost=540000.0, # ₹5.4 Lakhs annual O&M / supply cost for Karasangal GP
+            annual_supply_cost=540000.0,
             due_days=15,
             is_active=True
         )
@@ -75,18 +86,22 @@ def get_or_create_tariff(db: Session, gp_id: int = 1) -> WaterTariffConfig:
 # 1. Tariff Configuration
 # ----------------------------------------------------
 @router.get("/tariff", response_model=WaterTariffConfigResponse)
-def get_tariff_config(db: Session = Depends(get_db)):
+def get_tariff_config(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
     """Returns active tariff settings and annual supply cost benchmark."""
-    return get_or_create_tariff(db)
+    return get_or_create_tariff(db, tenant.gp_id, tenant.gp_name)
 
 @router.put("/tariff", response_model=WaterTariffConfigResponse)
 def update_tariff_config(
     payload: WaterTariffConfigUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["panchayat_officer", "admin"]))
+    current_user: User = Depends(require_roles(["panchayat_officer", "admin"])),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
 ):
     """Updates water tariff and annual supply cost. Authorized for Officers and Admins."""
-    tariff = get_or_create_tariff(db)
+    tariff = get_or_create_tariff(db, tenant.gp_id, tenant.gp_name)
     old_values = {
         "monthly_rate": tariff.monthly_rate,
         "annual_supply_cost": tariff.annual_supply_cost,
@@ -132,19 +147,20 @@ def update_tariff_config(
 def generate_monthly_bills(
     payload: BillGenerateRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["field_worker", "panchayat_officer", "admin"]))
+    current_user: User = Depends(require_roles(["field_worker", "panchayat_officer", "admin"])),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
 ):
     """
-    Executes a monthly bill run.
+    Executes a monthly bill run for the active Gram Panchayat.
     Iterates through all tap-connected households, calculates current monthly tariff plus
     unpaid arrears from prior billing periods, and creates formal bills.
     """
-    tariff = get_or_create_tariff(db)
+    tariff = get_or_create_tariff(db, tenant.gp_id, tenant.gp_name)
     rate = tariff.monthly_rate
     due_days = payload.due_days or tariff.due_days
 
-    # Filter households with tap connection
-    query = db.query(Household).filter(Household.gp_id == 1, Household.has_tap_connection == True)
+    # Filter households with tap connection in active GP
+    query = scoped_query(db, Household, tenant.gp_id).filter(Household.has_tap_connection == True)
     if payload.ward_no:
         query = query.filter(Household.ward_no == payload.ward_no)
     
@@ -191,7 +207,7 @@ def generate_monthly_bills(
         bill_num = f"WB-{payload.billing_year}{payload.billing_month:02d}-{h.house_id}"
 
         new_bill = HouseholdWaterBill(
-            gp_id=1,
+            gp_id=tenant.gp_id,
             household_id=h.id,
             bill_number=bill_num,
             billing_month=payload.billing_month,
@@ -246,20 +262,26 @@ def get_bills(
     billing_month: Optional[int] = Query(None),
     billing_year: Optional[int] = Query(None),
     house_id: Optional[str] = Query(None),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(500, ge=1, le=2000),
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional)
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """
-    Returns bills list with privacy enforcement:
+    Returns bills list with privacy enforcement scoped to active GP:
     - Officers/Admins see resident names.
     - Public/Residents see House IDs with masked names.
     """
+    forbid_higher_role_household_pii(current_user)
     can_view_names = current_user is not None and current_user.role in [
         UserRole.PANCHAYAT_OFFICER.value,
         UserRole.ADMIN.value
     ]
 
-    query = db.query(HouseholdWaterBill).join(Household)
+    query = scoped_query(db, HouseholdWaterBill, tenant.gp_id).join(
+        Household, HouseholdWaterBill.household_id == Household.id
+    ).filter(Household.gp_id == tenant.gp_id)
     if ward_no:
         query = query.filter(Household.ward_no == ward_no)
     if status:
@@ -269,9 +291,14 @@ def get_bills(
     if billing_year:
         query = query.filter(HouseholdWaterBill.billing_year == billing_year)
     if house_id:
-        query = query.filter(Household.house_id.ilike(f"%{house_id}%"))
+        query = query.filter(
+            or_(
+                Household.house_id.ilike(f"%{house_id}%"),
+                Household.legacy_house_id.ilike(f"%{house_id}%"),
+            )
+        )
 
-    bills = query.order_by(desc(HouseholdWaterBill.id)).all()
+    bills = query.order_by(desc(HouseholdWaterBill.id)).offset(skip).limit(limit).all()
 
     results = []
     for b in bills:
@@ -305,11 +332,11 @@ def get_bills(
 def get_bill_by_id(
     bill_id: int,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional)
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
-    bill = db.query(HouseholdWaterBill).filter(HouseholdWaterBill.id == bill_id).first()
-    if not bill:
-        raise HTTPException(status_code=404, detail="Bill not found")
+    forbid_higher_role_household_pii(current_user)
+    bill = get_scoped_or_404(db, HouseholdWaterBill, bill_id, tenant.gp_id, label="Bill")
 
     can_view_names = current_user is not None and current_user.role in [
         UserRole.PANCHAYAT_OFFICER.value,
@@ -348,18 +375,17 @@ def get_bill_by_id(
 def record_payment(
     payload: WaterPaymentCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["field_worker", "panchayat_officer", "admin"]))
+    current_user: User = Depends(require_roles(["field_worker", "panchayat_officer", "admin"])),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
 ):
     """
-    Records a payment for a household water bill.
+    Records a payment for a household water bill within the active GP.
     Handles partial payments gracefully:
     - If amount_paid < balance_due: status becomes 'partially_paid'.
     - If payment clears total amount: status becomes 'paid'.
     Generates unique receipt number and payment transaction reference.
     """
-    bill = db.query(HouseholdWaterBill).filter(HouseholdWaterBill.id == payload.bill_id).first()
-    if not bill:
-        raise HTTPException(status_code=404, detail="Bill not found")
+    bill = get_scoped_or_404(db, HouseholdWaterBill, payload.bill_id, tenant.gp_id, label="Bill")
 
     if bill.status == "paid" and bill.balance_due <= 0:
         raise HTTPException(status_code=400, detail="Bill is already fully paid.")
@@ -386,12 +412,13 @@ def record_payment(
     pay_ref = f"PAY-{today_str}-{unique_suffix}"
 
     payment_count = db.query(HouseholdWaterPayment).count() + 1
-    receipt_num = f"RCP-{today_str}-{payment_count:04d}"
+    receipt_num = f"RCP-{tenant.gp_code}-{today_str}-{payment_count:04d}"
     while db.query(HouseholdWaterPayment).filter(HouseholdWaterPayment.receipt_number == receipt_num).first():
         payment_count += 1
-        receipt_num = f"RCP-{today_str}-{payment_count:04d}"
+        receipt_num = f"RCP-{tenant.gp_code}-{today_str}-{payment_count:04d}"
 
     payment = HouseholdWaterPayment(
+        gp_id=tenant.gp_id,
         bill_id=bill.id,
         household_id=bill.household_id,
         payment_reference=pay_ref,
@@ -447,9 +474,11 @@ def record_payment(
 def get_payment_receipt(
     receipt_number: str,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional)
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
-    payment = db.query(HouseholdWaterPayment).filter(
+    forbid_higher_role_household_pii(current_user)
+    payment = scoped_query(db, HouseholdWaterPayment, tenant.gp_id).filter(
         HouseholdWaterPayment.receipt_number == receipt_number
     ).first()
     if not payment:
@@ -457,7 +486,6 @@ def get_payment_receipt(
 
     bill = payment.bill
     h = payment.household
-    gp = db.query(GramPanchayat).filter(GramPanchayat.id == 1).first()
 
     can_view_names = current_user is not None and current_user.role in [
         UserRole.PANCHAYAT_OFFICER.value,
@@ -487,9 +515,9 @@ def get_payment_receipt(
         balance_remaining=bill.balance_due,
         bill_status=bill.status,
         collected_by_name=collector_name,
-        panchayat_name=gp.name if gp else "Karasangal Gram Panchayat",
-        block_name=gp.block_name if gp else "Kundrathur",
-        district_name=gp.district_name if gp else "Kancheepuram"
+        panchayat_name=tenant.gp_name,
+        block_name=tenant.block_name,
+        district_name=tenant.district_name
     )
 
 # ----------------------------------------------------
@@ -500,19 +528,21 @@ def get_defaulter_list(
     ward_no: Optional[int] = Query(None),
     min_months_overdue: Optional[int] = Query(None),
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional)
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """
-    Returns households with outstanding balance > 0.
+    Returns households with outstanding balance > 0 in the active GP.
     Privacy Rule: Officers/Admins see names; public/residents see House IDs only.
     """
+    forbid_higher_role_household_pii(current_user)
     can_view_names = current_user is not None and current_user.role in [
         UserRole.PANCHAYAT_OFFICER.value,
         UserRole.ADMIN.value
     ]
 
-    # Find all unpaid/partially paid bills
-    unpaid_bills = db.query(HouseholdWaterBill).filter(
+    # Find all unpaid/partially paid bills in active GP
+    unpaid_bills = scoped_query(db, HouseholdWaterBill, tenant.gp_id).filter(
         HouseholdWaterBill.status != "paid",
         HouseholdWaterBill.balance_due > 0
     ).all()
@@ -526,7 +556,7 @@ def get_defaulter_list(
     today = date.today()
 
     for hh_id, bills in hh_map.items():
-        household = db.query(Household).filter(Household.id == hh_id).first()
+        household = scoped_query(db, Household, tenant.gp_id).filter(Household.id == hh_id).first()
         if not household:
             continue
         if ward_no and household.ward_no != ward_no:
@@ -572,22 +602,24 @@ def get_defaulter_list(
 # 7. Billing Dashboard Analytics
 # ----------------------------------------------------
 @router.get("/dashboard", response_model=BillingSummaryResponse)
-def get_billing_dashboard(db: Session = Depends(get_db)):
+def get_billing_dashboard(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
     """
-    Returns high-level KPI indicators:
+    Returns high-level KPI indicators for the active Gram Panchayat:
     - Billed vs Collected
     - Recovery % against annual water supply cost
     - Collection efficiency %
     - Ward-wise breakdown
     - Monthly trends
     """
-    tariff = get_or_create_tariff(db)
-    gp = db.query(GramPanchayat).filter(GramPanchayat.id == 1).first()
+    tariff = get_or_create_tariff(db, tenant.gp_id, tenant.gp_name)
 
-    total_households = db.query(Household).filter(Household.gp_id == 1).count()
-    tap_count = db.query(Household).filter(Household.gp_id == 1, Household.has_tap_connection == True).count()
+    total_households = scoped_query(db, Household, tenant.gp_id).count()
+    tap_count = scoped_query(db, Household, tenant.gp_id).filter(Household.has_tap_connection == True).count()
 
-    all_bills = db.query(HouseholdWaterBill).filter(HouseholdWaterBill.gp_id == 1).all()
+    all_bills = scoped_query(db, HouseholdWaterBill, tenant.gp_id).all()
     
     total_billed = sum(b.amount_due for b in all_bills)
     total_collected = sum(b.amount_paid for b in all_bills)
@@ -608,11 +640,17 @@ def get_billing_dashboard(db: Session = Depends(get_db)):
     defaulter_hh_ids = set(b.household_id for b in all_bills if b.status != "paid" and b.balance_due > 0)
 
     # Ward-wise breakdown
-    wards = db.query(Household.ward_no).distinct().order_by(Household.ward_no).all()
+    wards = (
+        db.query(Household.ward_no)
+        .filter(Household.gp_id == tenant.gp_id)
+        .distinct()
+        .order_by(Household.ward_no)
+        .all()
+    )
     ward_summaries: List[WardDefaulterSummary] = []
 
     for (w_no,) in wards:
-        w_hhs = db.query(Household).filter(Household.ward_no == w_no).all()
+        w_hhs = scoped_query(db, Household, tenant.gp_id).filter(Household.ward_no == w_no).all()
         w_hh_count = len(w_hhs)
         w_tap_count = sum(1 for h in w_hhs if h.has_tap_connection)
         
@@ -643,6 +681,8 @@ def get_billing_dashboard(db: Session = Depends(get_db)):
     periods = db.query(
         HouseholdWaterBill.billing_year,
         HouseholdWaterBill.billing_month
+    ).filter(
+        HouseholdWaterBill.gp_id == tenant.gp_id
     ).distinct().order_by(
         HouseholdWaterBill.billing_year,
         HouseholdWaterBill.billing_month
@@ -670,7 +710,7 @@ def get_billing_dashboard(db: Session = Depends(get_db)):
         ))
 
     return BillingSummaryResponse(
-        panchayat_name=gp.name if gp else "Karasangal Gram Panchayat",
+        panchayat_name=tenant.gp_name,
         tariff_monthly_rate=tariff.monthly_rate,
         annual_supply_cost=annual_cost,
         total_households=total_households,
@@ -697,12 +737,14 @@ def export_billing_csv(
     report_type: str = Query("register", description="'register' or 'defaulters'"),
     ward_no: Optional[int] = Query(None),
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional)
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """
-    Exports billing register or defaulters list as downloadable CSV.
+    Exports billing register or defaulters list for active GP as downloadable CSV.
     Enforces privacy masking: names are masked unless requested by officer/admin.
     """
+    forbid_higher_role_household_pii(current_user)
     can_view_names = current_user is not None and current_user.role in [
         UserRole.PANCHAYAT_OFFICER.value,
         UserRole.ADMIN.value
@@ -710,6 +752,7 @@ def export_billing_csv(
 
     output = io.StringIO()
     writer = csv.writer(output)
+    gp_slug = (tenant.gp_code or "gp").lower()
 
     if report_type == "defaulters":
         writer.writerow([
@@ -719,10 +762,12 @@ def export_billing_csv(
         ])
         
         # Get defaulter data
-        defaulters = get_defaulter_list(ward_no=ward_no, min_months_overdue=None, db=db, current_user=current_user)
+        defaulters = get_defaulter_list(
+            ward_no=ward_no, min_months_overdue=None, db=db, current_user=current_user, tenant=tenant
+        )
         for d in defaulters:
             writer.writerow([
-                "Karasangal GP",
+                tenant.gp_name,
                 d.ward_no,
                 d.house_id,
                 d.resident_name,
@@ -733,7 +778,7 @@ def export_billing_csv(
                 f"{d.outstanding_balance:.2f}",
                 d.latest_bill_number
             ])
-        filename = f"karasangal_water_defaulters_{date.today().strftime('%Y%m%d')}.csv"
+        filename = f"{gp_slug}_water_defaulters_{date.today().strftime('%Y%m%d')}.csv"
     else:
         # Full billing register
         writer.writerow([
@@ -742,7 +787,9 @@ def export_billing_csv(
             "Arrears", "Total Due", "Amount Paid", "Balance Due", "Status"
         ])
 
-        query = db.query(HouseholdWaterBill).join(Household)
+        query = scoped_query(db, HouseholdWaterBill, tenant.gp_id).join(
+            Household, HouseholdWaterBill.household_id == Household.id
+        ).filter(Household.gp_id == tenant.gp_id)
         if ward_no:
             query = query.filter(Household.ward_no == ward_no)
         bills = query.order_by(desc(HouseholdWaterBill.id)).all()
@@ -765,7 +812,7 @@ def export_billing_csv(
                 f"{b.balance_due:.2f}",
                 b.status
             ])
-        filename = f"karasangal_water_billing_register_{date.today().strftime('%Y%m%d')}.csv"
+        filename = f"{gp_slug}_water_billing_register_{date.today().strftime('%Y%m%d')}.csv"
 
     output.seek(0)
     return StreamingResponse(
@@ -781,20 +828,21 @@ def export_billing_csv(
 def send_billing_reminders(
     payload: BillingReminderRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["field_worker", "panchayat_officer", "admin"]))
+    current_user: User = Depends(require_roles(["field_worker", "panchayat_officer", "admin"])),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
 ):
     """
-    Sends automated SMS or WhatsApp reminder messages to defaulters.
+    Sends automated SMS or WhatsApp reminder messages to defaulters within the active GP.
     Stubs the telecom/WhatsApp gateway and records delivery log in the database.
     """
     target_bills: List[HouseholdWaterBill] = []
 
     if payload.bill_ids:
-        target_bills = db.query(HouseholdWaterBill).filter(
+        target_bills = scoped_query(db, HouseholdWaterBill, tenant.gp_id).filter(
             HouseholdWaterBill.id.in_(payload.bill_ids)
         ).all()
     elif payload.all_defaulters:
-        target_bills = db.query(HouseholdWaterBill).filter(
+        target_bills = scoped_query(db, HouseholdWaterBill, tenant.gp_id).filter(
             HouseholdWaterBill.status != "paid",
             HouseholdWaterBill.balance_due > 0
         ).all()
@@ -822,10 +870,12 @@ def send_billing_reminders(
             amount_due=b.balance_due,
             due_date=b.due_date.strftime("%d-%b-%Y"),
             channel=payload.channel,
-            language=payload.language
+            language=payload.language,
+            gp_name=tenant.gp_name,
         )
 
         reminder_log = BillingReminderLog(
+            gp_id=tenant.gp_id,
             bill_id=b.id,
             household_id=h.id,
             channel=payload.channel,
@@ -864,10 +914,11 @@ def send_billing_reminders(
 def get_reminder_logs(
     limit: int = 50,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["panchayat_officer", "admin"]))
+    current_user: User = Depends(require_roles(["panchayat_officer", "admin"])),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
 ):
-    """Returns log of dispatched SMS / WhatsApp billing reminders."""
-    logs = db.query(BillingReminderLog).order_by(desc(BillingReminderLog.id)).limit(limit).all()
+    """Returns log of dispatched SMS / WhatsApp billing reminders for the active GP."""
+    logs = scoped_query(db, BillingReminderLog, tenant.gp_id).order_by(desc(BillingReminderLog.id)).limit(limit).all()
     return [
         {
             "id": l.id,

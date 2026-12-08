@@ -56,6 +56,27 @@ class Settings(BaseSettings):
     PILOT_LONGITUDE: float = 80.0463
     PILOT_PINCODE: str = "601301"
 
+    # Server-Side AI Assistant Configuration (NEVER use VITE_ / NEXT_PUBLIC_ / REACT_APP_ prefixes)
+    AI_PROVIDER: str = os.getenv("AI_PROVIDER", "anthropic")
+    AI_API_KEY: str = os.getenv("AI_API_KEY", "")
+    AI_MODEL: str = os.getenv("AI_MODEL", "claude-3-5-sonnet-latest")
+    AI_REQUEST_TIMEOUT_SECONDS: float = float(os.getenv("AI_REQUEST_TIMEOUT_SECONDS", "20.0"))
+    AI_MAX_TOKENS: int = int(os.getenv("AI_MAX_TOKENS", "1024"))
+    AI_MAX_INPUT_CHARS: int = int(os.getenv("AI_MAX_INPUT_CHARS", "2000"))
+    AI_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("AI_RATE_LIMIT_PER_MINUTE", "20"))
+
+    # Phase M2: Roll-Up Fair Comparison & Scheduled Summary Config
+    STALE_GP_THRESHOLD_DAYS: int = int(os.getenv("STALE_GP_THRESHOLD_DAYS", "30"))
+    MANDATORY_INDICATOR_CODES: List[str] = ["IND_02", "IND_05", "IND_07"]
+    ROLLUP_REFRESH_INTERVAL_SECONDS: int = int(os.getenv("ROLLUP_REFRESH_INTERVAL_SECONDS", "900"))
+
+    # Phase M3: Onboarding, OTP Stub & Bulk Import Config
+    OTP_PROVIDER: str = os.getenv("OTP_PROVIDER", "stub")
+    OTP_EXPIRY_MINUTES: int = int(os.getenv("OTP_EXPIRY_MINUTES", "10"))
+    MAX_IMPORT_FILE_SIZE_BYTES: int = int(os.getenv("MAX_IMPORT_FILE_SIZE_BYTES", str(5 * 1024 * 1024)))
+    MAX_IMPORT_ROWS: int = int(os.getenv("MAX_IMPORT_ROWS", "5000"))
+    PRIVACY_NOTICE_VERSION: str = "DPDP-2023-M3-v1"
+
     class Config:
         env_file = ".env"
         case_sensitive = True

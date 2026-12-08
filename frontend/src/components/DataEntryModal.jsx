@@ -8,7 +8,7 @@ import { API_BASE } from '../config';
 
 export default function DataEntryModal({ metrics, initialMetric, onClose, onDataSaved, onOpenEvidenceModal }) {
   const { t, i18n } = useTranslation();
-  const { user, canEnterData } = useAuth();
+  const { user, canEnterIndicatorData } = useAuth();
 
   const [selectedMetricId, setSelectedMetricId] = useState(
     initialMetric ? (initialMetric.indicator_code || initialMetric.id) : (metrics[0]?.indicator_code || '')
@@ -75,8 +75,8 @@ export default function DataEntryModal({ metrics, initialMetric, onClose, onData
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!canEnterData) {
-      setErrorMsg('You do not have permission to enter indicator data. Please switch to Field Worker or Officer role.');
+    if (!canEnterIndicatorData) {
+      setErrorMsg('Only authorized Panchayat Officers or Admins can enter indicator data.');
       return;
     }
 

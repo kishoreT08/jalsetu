@@ -19,8 +19,8 @@ import DesiltingPrioritiesSection from './DesiltingPrioritiesSection';
 
 import { API_BASE } from '../config';
 
-// Karasangal Gram Panchayat Center Coordinates
-const KARASANGAL_CENTER = [12.9157, 80.0463];
+// Fallback GP Center Coordinates
+const DEFAULT_GP_CENTER = [12.9157, 80.0463];
 
 // Helper to create custom SVG markers for water assets
 const createAssetIcon = (assetType, status) => {
@@ -155,7 +155,9 @@ function MapClickHandler({ onMapClick }) {
 
 export default function WaterMap() {
   const { t } = useTranslation();
-  const { isOfficerOrAdmin } = useAuth();
+  const { isOfficerOrAdmin, activeGp } = useAuth();
+  const mapCenter = [activeGp?.latitude || DEFAULT_GP_CENTER[0], activeGp?.longitude || DEFAULT_GP_CENTER[1]];
+  const gpTitleName = activeGp?.name || 'Gram Panchayat';
 
   // Sub-tab selection: 'map', 'public_reports', 'desilting_priorities'
   const [activeSubTab, setActiveSubTab] = useState('map');
@@ -296,11 +298,11 @@ export default function WaterMap() {
               <span className="px-2.5 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950 text-sky-800 dark:text-sky-300 font-black text-[10px] uppercase tracking-wide">
                 Geospatial Hydrology & Citizen Reporting
               </span>
-              <span className="text-xs text-slate-400 font-mono">Karasangal GP (Theme 4)</span>
+              <span className="text-xs text-slate-400 font-mono">{activeGp?.gp_code || 'GP'} • LGD {activeGp?.lgd_code || ''} (Theme 4)</span>
             </div>
             <h2 className="text-2xl font-black text-slate-900 dark:text-white mt-1 flex items-center space-x-2">
               <MapPin className="w-6 h-6 text-jjm-600 dark:text-sky-400" />
-              <span>Karasangal Village Water Asset Map &bull; Feeder Channels & Choke Tracker</span>
+              <span>{gpTitleName} Water Asset Map &bull; Feeder Channels & Choke Tracker</span>
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               Interactive map of ponds (Eris), tanks (Ooranis), wells, and feeder channels (Varathu Vaikkal). Citizens report blockages with 1-tap GPS pins; duplicates merged within 50m; verified with officer after-clearing photo proof.
@@ -491,7 +493,7 @@ export default function WaterMap() {
                   <div className="flex items-center space-x-2">
                     <WifiOff className="w-4 h-4 text-amber-400" />
                     <span className="font-bold text-amber-300">
-                      Offline-Tolerant Vector Mode (Karasangal Gram Panchayat Schema)
+                      Offline-Tolerant Vector Mode ({gpTitleName} Schema)
                     </span>
                   </div>
                   <span className="text-[11px] text-slate-400">
@@ -499,16 +501,15 @@ export default function WaterMap() {
                   </span>
                 </div>
 
-                {/* Interactive SVG Schematic of Karasangal GP */}
+                {/* Interactive SVG Schematic */}
                 <div 
                   className="flex-1 flex items-center justify-center relative cursor-crosshair"
                   onClick={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
                     const x = (e.clientX - rect.left) / rect.width;
                     const y = (e.clientY - rect.top) / rect.height;
-                    // Map normalized coordinates into Karasangal lat/lon box
-                    const lat = 12.9240 - (y * 0.016);
-                    const lon = 80.0380 + (x * 0.018);
+                    const lat = (mapCenter[0] + 0.008) - (y * 0.016);
+                    const lon = (mapCenter[1] - 0.009) + (x * 0.018);
                     handleMapClick({ lat: parseFloat(lat.toFixed(6)), lng: parseFloat(lon.toFixed(6)) });
                   }}
                 >
@@ -639,7 +640,7 @@ export default function WaterMap() {
               /* ONLINE LEAFLET MAP CONTAINER                                  */
               /* ------------------------------------------------------------- */
               <MapContainer
-                center={KARASANGAL_CENTER}
+                center={mapCenter}
                 zoom={15}
                 scrollWheelZoom={true}
                 style={{ width: '100%', height: '100%' }}
@@ -661,7 +662,7 @@ export default function WaterMap() {
 
                 {/* GP Guidance Boundary Circle */}
                 <Circle
-                  center={KARASANGAL_CENTER}
+                  center={mapCenter}
                   radius={1350}
                   pathOptions={{ color: '#0284c7', fillColor: '#0284c7', fillOpacity: 0.03, dashArray: '6, 12' }}
                 />

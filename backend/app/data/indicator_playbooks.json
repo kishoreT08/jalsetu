@@ -1,0 +1,319 @@
+{
+  "thresholds": {
+    "priority_a_max_pct": 60.0,
+    "priority_b_max_pct": 85.0
+  },
+  "playbooks": {
+    "IND_01": {
+      "indicator_name": "MGNREGS NRM Spend %",
+      "responsible_role": "panchayat_officer",
+      "typical_timeline_days": 45,
+      "common_causes": [
+        "Shelf of works lacks pre-approved Natural Resource Management (NRM) estimates",
+        "Delays in technical sanction for bund strengthening and feeder channel desilting",
+        "Non-NRM civil works prioritized over water conservation structures"
+      ],
+      "recommended_actions": [
+        {
+          "title": "Prepare MGNREGS NRM shelf of works for check dams and feeder channels",
+          "owner_role": "panchayat_officer",
+          "due_in_days": 14,
+          "resources": "Technical Assistant, GIS map blockage coordinates"
+        },
+        {
+          "title": "Mobilize job-card labour gangs for priority Eri bund and Varathu Vaikkal desilting",
+          "owner_role": "field_worker",
+          "due_in_days": 30,
+          "resources": "MGNREGS Muster Roll, field measurement book"
+        }
+      ],
+      "funding_routes": [
+        "MGNREGS NRM works (verify eligibility with the Block office)",
+        "State Convergence Fund for Minor Irrigation (verify eligibility with the Block office)"
+      ],
+      "risks": [
+        "Monsoon onset may delay earthwork excavation if shelf is not sanctioned early",
+        "Muster roll attendance drop during peak agricultural sowing weeks"
+      ]
+    },
+    "IND_02": {
+      "indicator_name": "Households with Functional Tap Water %",
+      "responsible_role": "field_worker",
+      "typical_timeline_days": 30,
+      "common_causes": [
+        "Newly formed or peripheral habitations awaiting distribution pipeline extension",
+        "Damaged house-service ferrules or leaking street standpost joints",
+        "Tail-end low water pressure during peak morning pumping hours"
+      ],
+      "recommended_actions": [
+        {
+          "title": "Audit non-functional and unconnected House IDs in lagging wards",
+          "owner_role": "field_worker",
+          "due_in_days": 7,
+          "resources": "Household Tap Directory, plumber toolkit"
+        },
+        {
+          "title": "Execute pipeline extension and valve balancing for tail-end households",
+          "owner_role": "panchayat_officer",
+          "due_in_days": 28,
+          "resources": "HDPE pipe stock, sluice valves, OHT operator schedule"
+        }
+      ],
+      "funding_routes": [
+        "Jal Jeevan Mission (JJM) Har Ghar Jal (verify eligibility with the Block office)",
+        "15th Finance Commission tied funds (verify eligibility with the Block office)"
+      ],
+      "risks": [
+        "Road cutting permission delays on state highways",
+        "Pump burnout if OHT booster pressure is increased without valve repairs"
+      ]
+    },
+    "IND_03": {
+      "indicator_name": "Public Buildings with Rainwater Harvesting (RWH) %",
+      "responsible_role": "panchayat_officer",
+      "typical_timeline_days": 21,
+      "common_causes": [
+        "Damaged or missing roof gutters and downpipes on Anganwadis or older school blocks",
+        "Clogged filter media in existing recharge pits reducing percolation rate",
+        "New Panchayat annex buildings constructed without rooftop RWH piping"
+      ],
+      "recommended_actions": [
+        {
+          "title": "Install PVC roof gutters, first-flush diverters, and recharge pit at uncovered public buildings",
+          "owner_role": "field_worker",
+          "due_in_days": 14,
+          "resources": "110mm PVC pipes, filter sand/gravel layers, masonry materials"
+        },
+        {
+          "title": "Desilt and clean existing RWH recharge pits prior to monsoon showers",
+          "owner_role": "field_worker",
+          "due_in_days": 10,
+          "resources": "Coarse aggregate, charcoal filter layer, volunteer team"
+        }
+      ],
+      "funding_routes": [
+        "15th Finance Commission tied funds (verify eligibility with the Block office)",
+        "Jal Shakti Abhiyan / Catch the Rain convergence (verify eligibility with the Block office)",
+        "MGNREGS NRM works for community recharge trenches (verify eligibility with the Block office)"
+      ],
+      "risks": [
+        "Unfiltered leaf debris choking borewell recharge shafts during first rains",
+        "Incomplete roof-area measurements delaying exact tank sizing"
+      ]
+    },
+    "IND_04": {
+      "indicator_name": "Water Bodies Desilted & Repaired %",
+      "responsible_role": "panchayat_officer",
+      "typical_timeline_days": 45,
+      "common_causes": [
+        "Silt accumulation and invasive Prosopis juliflora growth in community ponds/kuttais",
+        "Breached bund walls and silted surplus weirs (kalangal)",
+        "Encroachment along pond foreshore boundaries"
+      ],
+      "recommended_actions": [
+        {
+          "title": "Conduct GIS boundary demarcation and rank silt removal works",
+          "owner_role": "panchayat_officer",
+          "due_in_days": 14,
+          "resources": "VAO revenue sketch, GIS map pins, blockage reports"
+        },
+        {
+          "title": "Desilt pond bed and strengthen bund with excavated fertile silt reuse",
+          "owner_role": "field_worker",
+          "due_in_days": 40,
+          "resources": "MGNREGS work order, local farmers for silt lifting"
+        }
+      ],
+      "funding_routes": [
+        "MGNREGS NRM works (verify eligibility with the Block office)",
+        "Kudimaramathu / Minor Irrigation Rehabilitation grant (verify eligibility with the Block office)"
+      ],
+      "risks": [
+        "Standing water prevents excavation if work begins after monsoon onset",
+        "Disposal disputes if silt transport is not coordinated early"
+      ]
+    },
+    "IND_05": {
+      "indicator_name": "Drinking Water Sources Tested with FTKs %",
+      "responsible_role": "field_worker",
+      "typical_timeline_days": 15,
+      "common_causes": [
+        "Expired Field Test Kit (FTK) H2S vials or reagent shortage",
+        "Seasonal borewells skipped during monthly VWSC testing cycle",
+        "Delayed follow-up retesting after shock chlorination"
+      ],
+      "recommended_actions": [
+        {
+          "title": "Complete 100% FTK bacteriological and residual chlorine log for all sources",
+          "owner_role": "field_worker",
+          "due_in_days": 7,
+          "resources": "JJM FTK kit, H2S strips, chlorine orthotolidine tester"
+        },
+        {
+          "title": "Perform immediate OHT/well chlorination and retest for any unsafe alerts",
+          "owner_role": "field_worker",
+          "due_in_days": 3,
+          "resources": "Bleaching powder stock, clean sampling bottles"
+        }
+      ],
+      "funding_routes": [
+        "Jal Jeevan Mission Water Quality Monitoring & Surveillance (WQMS) grant (verify eligibility with the Block office)",
+        "15th Finance Commission tied funds (verify eligibility with the Block office)"
+      ],
+      "risks": [
+        "Contamination spike after heavy rainfall or pipeline leaks near drains",
+        "Untrained volunteers misreading colorimetric test vials"
+      ]
+    },
+    "IND_06": {
+      "indicator_name": "15th FC Tied Funds Utilization (Water & Sanitation) %",
+      "responsible_role": "panchayat_officer",
+      "typical_timeline_days": 45,
+      "common_causes": [
+        "Delayed e-GramSwaraj administrative & technical sanction for O&M bills",
+        "Unsettled vendor invoices for chlorination and pump repairs",
+        "Low bill recovery forcing tied funds to wait for matching priority"
+      ],
+      "recommended_actions": [
+        {
+          "title": "Review unspent 15th FC tied balance and clear pending water O&M work bills",
+          "owner_role": "panchayat_officer",
+          "due_in_days": 14,
+          "resources": "e-GramSwaraj ledger, GP cashbook, VWSC resolution"
+        },
+        {
+          "title": "Prioritize greywater soak pits and feeder channel culvert repairs under tied allocation",
+          "owner_role": "panchayat_officer",
+          "due_in_days": 35,
+          "resources": "Block Engineer estimate, Gram Sabha action plan"
+        }
+      ],
+      "funding_routes": [
+        "15th Finance Commission tied funds (verify eligibility with the Block office)",
+        "Swachh Bharat Mission Gramin (SBM-G) greywater convergence (verify eligibility with the Block office)"
+      ],
+      "risks": [
+        "Year-end fund lapse or delayed next-installment release if utilization drops below 50%"
+      ]
+    },
+    "IND_07": {
+      "indicator_name": "Har Ghar Jal Certified Gram Panchayat",
+      "responsible_role": "panchayat_officer",
+      "typical_timeline_days": 30,
+      "common_causes": [
+        "Uncertified tap coverage gaps in specific wards or public institutions (schools/AWCs)",
+        "Gram Sabha video/resolution certification not uploaded to JJM IMIS"
+      ],
+      "recommended_actions": [
+        {
+          "title": "Verify 100% functional tap status across households, schools, and Anganwadis",
+          "owner_role": "field_worker",
+          "due_in_days": 14,
+          "resources": "Daily supply verification logs, household directory"
+        },
+        {
+          "title": "Table Har Ghar Jal certification resolution in Gram Sabha with video evidence",
+          "owner_role": "panchayat_officer",
+          "due_in_days": 30,
+          "resources": "Gram Sabha agenda, signed resolution copy"
+        }
+      ],
+      "funding_routes": [
+        "Jal Jeevan Mission (JJM) Support Activities (verify eligibility with the Block office)"
+      ],
+      "risks": [
+        "Resident supply checks showing <55 LPCD or zero-pressure days during verification"
+      ]
+    },
+    "IND_08": {
+      "indicator_name": "ODF Plus Model Village Certified",
+      "responsible_role": "panchayat_officer",
+      "typical_timeline_days": 45,
+      "common_causes": [
+        "Untreated greywater stagnation in open street drains",
+        "Incomplete household soak pits or community leach-pit maintenance"
+      ],
+      "recommended_actions": [
+        {
+          "title": "Construct street-level community soak pits and silt traps before greywater discharge",
+          "owner_role": "field_worker",
+          "due_in_days": 28,
+          "resources": "Brickbat/gravel media, Swachh Bharat workers"
+        },
+        {
+          "title": "Submit ODF Plus verification photos and Gram Sabha declaration",
+          "owner_role": "panchayat_officer",
+          "due_in_days": 40,
+          "resources": "Geotagged evidence uploads, SBM-G checklist"
+        }
+      ],
+      "funding_routes": [
+        "Swachh Bharat Mission Gramin (SBM-G) Phase II (verify eligibility with the Block office)",
+        "15th Finance Commission tied funds (verify eligibility with the Block office)"
+      ],
+      "risks": [
+        "Mosquito breeding and water contamination if greywater mixes with borewell recharge zones"
+      ]
+    },
+    "IND_09": {
+      "indicator_name": "Water Budgeting Done & Approved",
+      "responsible_role": "panchayat_officer",
+      "typical_timeline_days": 21,
+      "common_causes": [
+        "Missing month-by-month water balance incorporating normal, dry-year, and crisis scenarios",
+        "Budget draft not formally approved by Panchayat Officer with uploaded Gram Sabha evidence"
+      ],
+      "recommended_actions": [
+        {
+          "title": "Complete rainfall, building roof area, and source yield inputs for 12-month water budget",
+          "owner_role": "field_worker",
+          "due_in_days": 7,
+          "resources": "Water Budget Generator, OHT/borewell yield register"
+        },
+        {
+          "title": "Review 3-scenario water security plan, upload signed resolution evidence, and approve budget",
+          "owner_role": "panchayat_officer",
+          "due_in_days": 21,
+          "resources": "Signed Gram Sabha resolution photo/PDF, Water Budget export"
+        }
+      ],
+      "funding_routes": [
+        "Atal Bhujal / Jal Shakti Abhiyan GP Water Security Plan (verify eligibility with the Block office)",
+        "15th Finance Commission tied funds (verify eligibility with the Block office)"
+      ],
+      "risks": [
+        "Indicator must NOT be marked achieved without both Officer approval and uploaded documentary evidence"
+      ]
+    },
+    "IND_10": {
+      "indicator_name": "VWSC (Paani Samiti) Functional",
+      "responsible_role": "panchayat_officer",
+      "typical_timeline_days": 14,
+      "common_causes": [
+        "Less than 50% women representation in active committee roster",
+        "Irregular monthly meetings or missing O&M user-charge tariff collection register"
+      ],
+      "recommended_actions": [
+        {
+          "title": "Hold monthly VWSC review covering water tariff recovery and FTK safety alerts",
+          "owner_role": "panchayat_officer",
+          "due_in_days": 10,
+          "resources": "VWSC minutes book, billing recovery dashboard"
+        },
+        {
+          "title": "Upload signed VWSC meeting attendance and O&M bank passbook evidence",
+          "owner_role": "field_worker",
+          "due_in_days": 14,
+          "resources": "Geotagged evidence upload"
+        }
+      ],
+      "funding_routes": [
+        "Jal Jeevan Mission ISA / VWSC capacity building fund (verify eligibility with the Block office)",
+        "GP Water User Charge O&M Revolving Fund (verify eligibility with the Block office)"
+      ],
+      "risks": [
+        "Low user-fee recovery (<50%) weakens long-term pump & pipeline maintenance sustainability"
+      ]
+    }
+  }
+}

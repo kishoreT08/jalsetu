@@ -11,30 +11,31 @@ from app.schemas.schemas import (
     CoverageGapResponse, WardCoverageGapItem
 )
 from app.api.deps import get_current_user_optional, require_roles
+from app.core.tenant import (
+    TenantContext,
+    get_tenant_context,
+    scoped_query,
+    resolve_household_in_gp,
+)
 from app.services.audit_service import log_audit_event
 
 router = APIRouter()
 
-def get_or_create_household_info(db: Session, house_id_str: str):
+def get_or_create_household_info(db: Session, gp_id: int, house_id_str: str):
     clean_id = house_id_str.strip().upper()
-    h = db.query(Household).filter(Household.house_id == clean_id).first()
-    if h:
-        return h
-    
-    # Try case-insensitive matching
-    h = db.query(Household).filter(Household.house_id.ilike(clean_id)).first()
+    h = resolve_household_in_gp(db, gp_id, clean_id)
     if h:
         return h
 
-    # If format is KAR-W01-H001, extract ward
+    # Extract ward if present in code
     ward = 1
     m = re.search(r'W(?:ARD)?0?(\d+)', clean_id, re.IGNORECASE)
     if m:
         ward = int(m.group(1))
 
-    # Auto-create mock household if not present so testing is smooth
+    # Auto-create household within active GP
     new_h = Household(
-        gp_id=1,
+        gp_id=gp_id,
         house_id=clean_id,
         resident_name=f"Resident {clean_id}",
         ward_no=ward,
@@ -52,18 +53,19 @@ def get_or_create_household_info(db: Session, house_id_str: str):
 def submit_daily_supply_verification(
     payload: DailySupplyVerificationCreate,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional)
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """
-    1-Tap resident or field worker daily supply verification ('Did water come today?').
+    1-Tap resident or field worker daily supply verification ('Did water come today?') scoped to active GP.
     """
     clean_house_id = payload.house_id_str.strip().upper()
-    household = get_or_create_household_info(db, clean_house_id)
+    household = get_or_create_household_info(db, tenant.gp_id, clean_house_id)
     today = datetime.now(timezone.utc).date()
 
     # Check if already verified today for this household
     existing = (
-        db.query(DailySupplyVerification)
+        scoped_query(db, DailySupplyVerification, tenant.gp_id)
         .filter(
             DailySupplyVerification.household_id == household.id,
             DailySupplyVerification.verification_date == today
@@ -121,7 +123,8 @@ def submit_daily_supply_verification(
             "supply_hours": payload.supply_hours,
             "channel": payload.channel
         },
-        performed_by=current_user
+        performed_by=current_user,
+        gp_id=tenant.gp_id,
     )
 
     return DailySupplyVerificationResponse(
@@ -144,15 +147,15 @@ def submit_daily_supply_verification(
 @router.post("/whatsapp-stub", response_model=WhatsAppSupplyStubResponse)
 def simulate_whatsapp_supply_verification(
     payload: WhatsAppSupplyMessageStub,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """
-    Simulates resident WhatsApp inbound supply confirmation stub.
+    Simulates resident WhatsApp inbound supply confirmation stub for the active GP.
     Formats supported:
-    - 'YES KAR-W01-H001' or 'YES KAR-W01-H001 2.5hrs'
-    - 'NO KAR-W01-H002' or 'NO KAR-W01-H002 no pressure'
-    - 'ஆம் KAR-W01-H001' / 'இல்லை KAR-W01-H002'
-    - 'हाँ KAR-W01-H001' / 'नहीं KAR-W01-H002'
+    - 'YES KAR-W01-H001' or 'YES <GPCODE>-W01-H001 2.5hrs'
+    - 'NO <GPCODE>-W01-H002 no pressure'
+    - 'ஆம் ...' / 'இல்லை ...' / 'हाँ ...' / 'नहीं ...'
     """
     text = payload.message_text.strip()
     
@@ -164,11 +167,10 @@ def simulate_whatsapp_supply_verification(
     elif re.search(r'\b(no|nah|illa|illai|இல்லை|नहीं|false|0)\b', text, re.IGNORECASE):
         is_negative = True
 
-    # Find House ID pattern e.g. KAR-W01-H001 or W01-H001 or KAR-H001
-    house_id_match = re.search(r'([A-Z]{2,4}-[Ww]\d{1,2}-[Hh]\d{3,4}|[Ww]\d{1,2}-[Hh]\d{3,4}|KAR-[Hh]\d{3,4})', text)
+    # Find House ID pattern e.g. <GPCODE>-W01-H001 or W01-H001
+    house_id_match = re.search(r'([A-Z0-9]{2,12}-[Ww]\d{1,2}-[Hh]\d{3,4}|[Ww]\d{1,2}-[Hh]\d{3,4}|[A-Z]{2,8}-[Hh]\d{3,4})', text)
     if not house_id_match:
-        # Fallback search for any code like KAR-W01-H...
-        house_id_match = re.search(r'(KAR-[A-Z0-9-]+)', text, re.IGNORECASE)
+        house_id_match = re.search(r'([A-Z0-9]{2,12}-[A-Z0-9-]+)', text, re.IGNORECASE)
 
     if not house_id_match:
         return WhatsAppSupplyStubResponse(
@@ -176,7 +178,10 @@ def simulate_whatsapp_supply_verification(
             parsed_house_id="UNKNOWN",
             water_received=False,
             ward_no=1,
-            reply_message="❌ [JalSetu WhatsApp] Could not detect your House ID. Please reply in format: 'YES KAR-W01-H001' or 'NO KAR-W01-H001'. Thank you!",
+            reply_message=(
+                f"❌ [JalSetu WhatsApp - {tenant.gp_name}] Could not detect your House ID. "
+                f"Please reply in format: 'YES {tenant.gp_code}-W01-H001' or 'NO {tenant.gp_code}-W01-H001'. Thank you!"
+            ),
             verification_id=None
         )
 
@@ -187,11 +192,11 @@ def simulate_whatsapp_supply_verification(
     hours_match = re.search(r'(\d+(?:\.\d+)?)\s*(?:hrs?|hours?|hr|மணி)', text, re.IGNORECASE)
     supply_hours = float(hours_match.group(1)) if hours_match else (2.0 if water_received else 0.0)
 
-    household = get_or_create_household_info(db, parsed_house_id)
+    household = get_or_create_household_info(db, tenant.gp_id, parsed_house_id)
     today = datetime.now(timezone.utc).date()
 
     existing = (
-        db.query(DailySupplyVerification)
+        scoped_query(db, DailySupplyVerification, tenant.gp_id)
         .filter(
             DailySupplyVerification.household_id == household.id,
             DailySupplyVerification.verification_date == today
@@ -229,14 +234,14 @@ def simulate_whatsapp_supply_verification(
 
     if water_received:
         reply = (
-            f"💧 [JalSetu WhatsApp Bot - Karasangal GP]\n"
+            f"💧 [JalSetu WhatsApp Bot - {tenant.gp_name}]\n"
             f"Vanakkam! Your daily supply confirmation for {household.house_id} (Ward {household.ward_no}) is recorded.\n"
             f"Status: Water Received ✅ ({supply_hours} hrs).\n"
             f"Thank you for helping us monitor drinking water reliability!"
         )
     else:
         reply = (
-            f"⚠️ [JalSetu WhatsApp Bot - Karasangal GP]\n"
+            f"⚠️ [JalSetu WhatsApp Bot - {tenant.gp_name}]\n"
             f"Vanakkam! We have logged NO WATER SUPPLY for {household.house_id} (Ward {household.ward_no}).\n"
             f"Alert forwarded to Ward {household.ward_no} Field Worker & Overhead Tank Operator.\n"
             f"Your feedback helps close the coverage deficit!"
@@ -253,72 +258,73 @@ def simulate_whatsapp_supply_verification(
 
 
 @router.get("/coverage-gap", response_model=CoverageGapResponse)
-def get_supply_coverage_gap(db: Session = Depends(get_db)):
+def get_supply_coverage_gap(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
     """
     Compares official tap connections (PAI Indicator 2: % households with tap connection)
-    against verified daily supply receipts ('Did water come today?').
+    against verified daily supply receipts ('Did water come today?') for the active GP.
     Shows overall GP reliability gap and ward-wise deficit breakdowns.
     """
     today = datetime.now(timezone.utc).date()
-    households = db.query(Household).all()
-    total_households = len(households) if households else 950
-    official_tap_connected = sum(1 for h in households if h.has_tap_connection) if households else 905
-    official_pct = round((official_tap_connected / total_households * 100.0) if total_households > 0 else 95.3, 1)
+    households = scoped_query(db, Household, tenant.gp_id).all()
+    total_households = len(households)
+    official_tap_connected = sum(1 for h in households if h.has_tap_connection)
+    official_pct = round((official_tap_connected / total_households * 100.0) if total_households > 0 else 0.0, 1)
 
-    # Fetch today's verifications
+    # Fetch today's verifications scoped to GP
     verifications = (
-        db.query(DailySupplyVerification)
+        scoped_query(db, DailySupplyVerification, tenant.gp_id)
         .filter(DailySupplyVerification.verification_date == today)
         .all()
     )
 
-    # If very few verifications today in test db, backfill representative data
     verified_water_yes = sum(1 for v in verifications if v.water_received)
     verified_water_no = sum(1 for v in verifications if not v.water_received)
     verified_total = len(verifications)
 
-    # Baseline calculations:
-    # If no verifications logged yet today, provide realistic baseline:
-    # 680 received, 225 dry/unreported -> 71.6% actual supply
-    if verified_total == 0:
-        simulated_received = int(official_tap_connected * 0.75) # ~678
-        simulated_no = official_tap_connected - simulated_received # ~227
-        actual_supply_pct = round((simulated_received / total_households) * 100.0, 1) # ~71.4%
-        reliability_gap = round(official_pct - actual_supply_pct, 1) # ~23.9%
-        water_received_count = simulated_received
-        water_no_count = simulated_no
-    else:
-        # Calculate from active verifications and extrapolate across reported sample
-        ratio = (verified_water_yes / verified_total) if verified_total > 0 else 0.75
+    if total_households == 0:
         water_received_count = verified_water_yes
         water_no_count = verified_water_no
-        actual_supply_pct = round((verified_water_yes / verified_total * official_pct) if verified_total > 0 else 71.6, 1)
+        actual_supply_pct = 0.0
+        reliability_gap = 0.0
+    elif verified_total == 0:
+        # Derive baseline directly from functional vs non-functional tap households in this GP
+        functional_count = sum(1 for h in households if h.has_tap_connection and h.tap_functional)
+        non_func_count = official_tap_connected - functional_count
+        actual_supply_pct = round((functional_count / total_households) * 100.0, 1)
+        reliability_gap = round(max(0.0, official_pct - actual_supply_pct), 1)
+        water_received_count = functional_count
+        water_no_count = non_func_count
+    else:
+        water_received_count = verified_water_yes
+        water_no_count = verified_water_no
+        actual_supply_pct = round((verified_water_yes / verified_total * official_pct) if verified_total > 0 else 0.0, 1)
         reliability_gap = round(max(0.0, official_pct - actual_supply_pct), 1)
 
-    # Ward-wise breakdown (Wards 1 to 6)
+    # Ward-wise breakdown based on active GP ward count
+    total_wards = tenant.total_wards or 6
     ward_breakdown = []
-    for w in range(1, 7):
+    for w in range(1, total_wards + 1):
         ward_hh = [h for h in households if h.ward_no == w]
-        w_total = len(ward_hh) if ward_hh else 158
-        w_taps = sum(1 for h in ward_hh if h.has_tap_connection) if ward_hh else 151
-        w_tap_pct = round((w_taps / w_total * 100.0) if w_total > 0 else 95.0, 1)
+        w_total = len(ward_hh)
+        w_taps = sum(1 for h in ward_hh if h.has_tap_connection)
+        w_tap_pct = round((w_taps / w_total * 100.0) if w_total > 0 else 0.0, 1)
 
         w_verifs = [v for v in verifications if v.ward_no == w]
         if w_verifs:
             w_yes = sum(1 for v in w_verifs if v.water_received)
             w_no = sum(1 for v in w_verifs if not v.water_received)
             w_supply_pct = round((w_yes / len(w_verifs) * w_tap_pct), 1)
+        elif w_total > 0:
+            w_yes = sum(1 for h in ward_hh if h.has_tap_connection and h.tap_functional)
+            w_no = w_taps - w_yes
+            w_supply_pct = round((w_yes / w_total * 100.0), 1)
         else:
-            # realistic ward-specific distribution for Karasangal
-            # Ward 4 and 6 have known tail-end pressure drops
-            if w in [4, 6]:
-                w_yes = int(w_taps * 0.62)
-                w_no = w_taps - w_yes
-                w_supply_pct = 58.9
-            else:
-                w_yes = int(w_taps * 0.82)
-                w_no = w_taps - w_yes
-                w_supply_pct = 78.4
+            w_yes = 0
+            w_no = 0
+            w_supply_pct = 0.0
 
         w_gap = round(max(0.0, w_tap_pct - w_supply_pct), 1)
         if w_gap >= 25.0:
@@ -340,16 +346,14 @@ def get_supply_coverage_gap(db: Session = Depends(get_db)):
             status=status
         ))
 
-    # Dry households attention list (households needing urgent inspection)
+    # Dry households attention list scoped to active GP
     dry_list = []
-    # From verifications
     for v in verifications:
         if not v.water_received or v.pressure_rating == "zero":
-            h = db.query(Household).filter(Household.id == v.household_id).first()
             dry_list.append({
                 "house_id": v.house_id_str,
                 "ward_no": v.ward_no,
-                "resident_name": "Resident" if h else "Resident",
+                "resident_name": "Resident",
                 "water_received": False,
                 "channel": v.channel,
                 "pressure_rating": v.pressure_rating,
@@ -358,14 +362,21 @@ def get_supply_coverage_gap(db: Session = Depends(get_db)):
                 "status": "investigation_pending"
             })
 
-    # If dry list empty in initial test state, provide sample priority dry households
-    if not dry_list:
-        sample_dry = [
-            {"house_id": "KAR-W04-H022", "ward_no": 4, "resident_name": "Resident", "water_received": False, "channel": "whatsapp_stub", "pressure_rating": "zero", "reported_time": "07:30", "notes": "No water in Balaraman Nagar tail-end", "status": "investigation_pending"},
-            {"house_id": "KAR-W04-H029", "ward_no": 4, "resident_name": "Resident", "water_received": False, "channel": "web", "pressure_rating": "low", "reported_time": "08:15", "notes": "Trickle flow for 10 mins only", "status": "investigation_pending"},
-            {"house_id": "KAR-W06-H044", "ward_no": 6, "resident_name": "Resident", "water_received": False, "channel": "whatsapp_stub", "pressure_rating": "zero", "reported_time": "09:00", "notes": "Pump tripped at Mettu Colony OHT", "status": "investigation_pending"}
-        ]
-        dry_list = sample_dry
+    # If no today verifications yet, surface real non-functional tap households in this GP (if any)
+    if not dry_list and households:
+        non_func_hh = [h for h in households if h.has_tap_connection and not h.tap_functional][:5]
+        for h in non_func_hh:
+            dry_list.append({
+                "house_id": h.house_id,
+                "ward_no": h.ward_no,
+                "resident_name": "Resident",
+                "water_received": False,
+                "channel": "field_survey",
+                "pressure_rating": "low" if (h.daily_supply_hours or 0) > 0 else "zero",
+                "reported_time": "08:00",
+                "notes": f"Low/no tap pressure reported in Ward {h.ward_no}",
+                "status": "investigation_pending"
+            })
 
     return CoverageGapResponse(
         verification_date=today,
@@ -387,10 +398,11 @@ def get_supply_coverage_gap(db: Session = Depends(get_db)):
 def get_daily_supply_history(
     ward_no: Optional[int] = Query(None),
     limit: int = Query(50, ge=1, le=200),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
-    """List recent daily supply verifications."""
-    query = db.query(DailySupplyVerification)
+    """List recent daily supply verifications for the active GP."""
+    query = scoped_query(db, DailySupplyVerification, tenant.gp_id)
     if ward_no:
         query = query.filter(DailySupplyVerification.ward_no == ward_no)
 

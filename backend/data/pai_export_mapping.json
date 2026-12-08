@@ -1,0 +1,27 @@
+{
+  "mapping_version": "pai-export-map-v1.0",
+  "disclaimer": "Column layout configurable for PAI portal alignment. Weights and scores are indicative — to be verified against the official PAI portal.",
+  "columns": [
+    { "source": "state_name", "header": "State Name" },
+    { "source": "district_name", "header": "District Name" },
+    { "source": "block_name", "header": "Block Name" },
+    { "source": "gp_lgd_code", "header": "GP LGD Code" },
+    { "source": "gp_name", "header": "Gram Panchayat Name" },
+    { "source": "financial_year", "header": "Financial Year" },
+    { "source": "indicator_code", "header": "PAI Indicator Code" },
+    { "source": "indicator_number", "header": "Indicator No." },
+    { "source": "indicator_name_en", "header": "Indicator Description" },
+    { "source": "indicator_type", "header": "Metric Type" },
+    { "source": "numerator_value", "header": "Numerator Value" },
+    { "source": "denominator_value", "header": "Denominator Value" },
+    { "source": "yes_no_value", "header": "Yes / No Response" },
+    { "source": "raw_percentage", "header": "Computed Ratio (%)" },
+    { "source": "target_value", "header": "Configured Target" },
+    { "source": "achievement_pct", "header": "Target Achievement (%)" },
+    { "source": "configured_weight", "header": "Weight (Verify on PAI Portal)" },
+    { "source": "weighted_score", "header": "Weighted Score" },
+    { "source": "gap_tier", "header": "Priority Gap Tier" },
+    { "source": "remarks", "header": "Verification Remarks" },
+    { "source": "recorded_at", "header": "Last Updated (UTC)" }
+  ]
+}

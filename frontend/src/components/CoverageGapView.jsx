@@ -12,13 +12,15 @@ import { API_BASE } from '../config';
 
 export default function CoverageGapView() {
   const { t } = useTranslation();
-  const { user } = useAuth();
+  const { user, activeGp } = useAuth();
+  const gpCode = activeGp?.gp_code || 'KAR';
+  const defaultHouseId = `${gpCode}-W01-H001`;
   
   const [coverageData, setCoverageData] = useState(null);
   const [loading, setLoading] = useState(true);
   
   // 1-Tap Form State
-  const [houseId, setHouseId] = useState('KAR-W01-H001');
+  const [houseId, setHouseId] = useState(defaultHouseId);
   const [waterReceived, setWaterReceived] = useState(true);
   const [supplyHours, setSupplyHours] = useState(2.0);
   const [pressureRating, setPressureRating] = useState('good');
@@ -28,7 +30,7 @@ export default function CoverageGapView() {
   
   // WhatsApp Stub State
   const [senderPhone, setSenderPhone] = useState('+919840123456');
-  const [whatsappText, setWhatsappText] = useState('YES KAR-W01-H001 2.5hrs');
+  const [whatsappText, setWhatsappText] = useState(`YES ${defaultHouseId} 2.5hrs`);
   const [whatsappReply, setWhatsappReply] = useState(null);
   const [sendingWhatsapp, setSendingWhatsapp] = useState(false);
 

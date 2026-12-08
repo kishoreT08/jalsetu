@@ -14,7 +14,7 @@ export default function GramSabhaReportModal({ onClose }) {
     const fetchReport = async () => {
       try {
         setLoading(true);
-        const res = await axios.get(`${API_BASE}/reports/gram-sabha-summary?gp_id=1`);
+        const res = await axios.get(`${API_BASE}/reports/gram-sabha-summary`);
         setReport(res.data);
       } catch (err) {
         console.error('Failed to load Gram Sabha report', err);
@@ -128,7 +128,7 @@ export default function GramSabhaReportModal({ onClose }) {
                 Gram Sabha Resolution Draft (தீர்மானம்):
               </p>
               <p className="leading-relaxed">
-                "The Gram Sabha of Karasangal Gram Panchayat, meeting on this day, having reviewed the 10 PAI Theme 4 indicators under the Localisation of Sustainable Development Goals (LSDG), hereby records an overall composite score of <strong>{report.composite_score}% ({report.tier_label})</strong>. The Panchayat resolves to achieve 100% functional tap connection certification (Har Ghar Jal) and complete desiltation of minor water bodies by the next quarter."
+                "The Gram Sabha of {report.panchayat_name}, meeting on this day, having reviewed the 10 PAI Theme 4 indicators under the Localisation of Sustainable Development Goals (LSDG), hereby records an overall composite score of <strong>{report.composite_score}% ({report.tier_label})</strong>. The Panchayat resolves to achieve 100% functional tap connection certification (Har Ghar Jal) and complete desiltation of minor water bodies by the next quarter."
               </p>
             </div>
 
@@ -141,7 +141,7 @@ export default function GramSabhaReportModal({ onClose }) {
               </div>
               <div>
                 <div className="border-t border-slate-300 dark:border-slate-600 w-40 mx-auto pt-2">
-                  Panchayat Secretary (Karpagam)
+                  Panchayat Secretary ({report.panchayat_name})
                 </div>
               </div>
             </div>

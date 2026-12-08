@@ -1,20 +1,31 @@
-def test_field_worker_can_enter_indicator_data(client, worker_token):
-    """Field Worker (Jal Bandhu / Pump Operator) must be permitted to record indicator data."""
-    # Fetch current metrics
+def test_authority_can_enter_indicator_data_and_field_worker_forbidden(client, officer_token, worker_token):
+    """Only Panchayat authorities can record indicator data; Field Workers must be forbidden (403)."""
     res = client.get("/api/v1/indicators/metrics?gp_id=1")
     assert res.status_code == 200
     metrics = res.json()
     ind_02 = next(m for m in metrics if m["indicator_code"] == "IND_02")
-    
-    # Field worker updates tap connection count to 898 (out of 950)
+
+    # Field worker is forbidden from editing indicator metrics
+    worker_res = client.put(
+        f"/api/v1/indicators/metrics/{ind_02['id']}",
+        json={
+            "numerator_value": 898.0,
+            "denominator_value": 950.0,
+            "remarks": "Field worker attempt should be rejected."
+        },
+        headers={"Authorization": f"Bearer {worker_token}"}
+    )
+    assert worker_res.status_code == 403
+
+    # Authority (Panchayat Officer) updates tap connection count to 898 (out of 950)
     update_res = client.put(
         f"/api/v1/indicators/metrics/{ind_02['id']}",
         json={
             "numerator_value": 898.0,
             "denominator_value": 950.0,
-            "remarks": "Field inspection verified 5 new FHTC tap connections in Ward 2."
+            "remarks": "Authority verified 5 new FHTC tap connections in Ward 2."
         },
-        headers={"Authorization": f"Bearer {worker_token}"}
+        headers={"Authorization": f"Bearer {officer_token}"}
     )
     assert update_res.status_code == 200
     updated = update_res.json()
@@ -22,8 +33,19 @@ def test_field_worker_can_enter_indicator_data(client, worker_token):
     assert updated["raw_value"] == round((898.0 / 950.0) * 100, 2)
     assert updated["recorded_by_name"] is not None
 
-def test_field_worker_direct_data_entry_by_code(client, worker_token):
-    """Field worker can use the /data-entry endpoint directly with indicator_code."""
+def test_authority_direct_data_entry_by_code_and_worker_forbidden(client, officer_token, worker_token):
+    """Only authorities can use /data-entry directly; Field Worker is rejected with 403."""
+    worker_res = client.post(
+        "/api/v1/indicators/data-entry",
+        json={
+            "indicator_code": "IND_03",
+            "numerator_value": 8.0,
+            "denominator_value": 8.0,
+        },
+        headers={"Authorization": f"Bearer {worker_token}"}
+    )
+    assert worker_res.status_code == 403
+
     res = client.post(
         "/api/v1/indicators/data-entry",
         json={
@@ -32,7 +54,7 @@ def test_field_worker_direct_data_entry_by_code(client, worker_token):
             "denominator_value": 8.0,
             "remarks": "RWH installed at Primary Health Sub-Centre. 100% public buildings achieved."
         },
-        headers={"Authorization": f"Bearer {worker_token}"}
+        headers={"Authorization": f"Bearer {officer_token}"}
     )
     assert res.status_code == 200
     data = res.json()

@@ -15,7 +15,7 @@ export default function TariffConfigModal({ onClose, onTariffUpdated }) {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
-  const [tariffName, setTariffName] = useState('Karasangal Standard Water Tariff');
+  const [tariffName, setTariffName] = useState('Standard Water Tariff');
   const [monthlyRate, setMonthlyRate] = useState(60.0);
   const [commercialRate, setCommercialRate] = useState(150.0);
   const [annualSupplyCost, setAnnualSupplyCost] = useState(540000.0);
@@ -25,7 +25,7 @@ export default function TariffConfigModal({ onClose, onTariffUpdated }) {
     const fetchTariff = async () => {
       try {
         setLoading(true);
-        const res = await axios.get(`${API_BASE}/billing/tariff?gp_id=1`);
+        const res = await axios.get(`${API_BASE}/billing/tariff`);
         if (res.data) {
           setTariffName(res.data.tariff_name);
           setMonthlyRate(res.data.monthly_rate);
@@ -57,7 +57,6 @@ export default function TariffConfigModal({ onClose, onTariffUpdated }) {
 
       const config = token ? { headers: { Authorization: `Bearer ${token}` } } : {};
       const payload = {
-        gp_id: 1,
         tariff_name: tariffName,
         monthly_rate: parseFloat(monthlyRate),
         commercial_rate: parseFloat(commercialRate),

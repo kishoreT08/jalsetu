@@ -14,6 +14,13 @@ from app.schemas.schemas import (
     WaterTestingSourceStatusResponse, Ftk100PercentProgressBarResponse
 )
 from app.api.deps import require_roles, get_current_user_optional
+from app.core.tenant import (
+    TenantContext,
+    get_tenant_context,
+    require_authenticated_tenant,
+    scoped_query,
+    get_scoped_or_404,
+)
 from app.services.audit_service import log_audit_event
 from app.services.scoring_service import recalculate_gp_metrics
 
@@ -39,14 +46,17 @@ def evaluate_water_safety(ph: float, turbidity: float, chlorine: float, coliform
 # 100% Progress Bar & Source Status
 # -------------------------------------------------------------------------
 @router.get("/progress-100", response_model=Ftk100PercentProgressBarResponse)
-def get_100_percent_progress(db: Session = Depends(get_db)):
+def get_100_percent_progress(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
     """
-    Returns current cycle progress towards 100% FTK testing of all functional drinking water sources.
+    Returns current cycle progress towards 100% FTK testing of all functional drinking water sources in active GP.
     PAI Theme 4 Indicator 5: 100% FTK testing of drinking water sources.
     Cycle is bi-weekly / periodic (15-day active testing window).
     """
-    sources = db.query(WaterSource).filter(WaterSource.is_functional == True).all()
-    total_functional = len(sources) if sources else 6
+    sources = scoped_query(db, WaterSource, tenant.gp_id).filter(WaterSource.is_functional == True).all()
+    total_functional = len(sources)
 
     # Test window: last 15 days for current cycle
     now = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -63,7 +73,7 @@ def get_100_percent_progress(db: Session = Depends(get_db)):
     for s in sources:
         # Check if tested in last 15 days
         latest_test = (
-            db.query(FtkTest)
+            scoped_query(db, FtkTest, tenant.gp_id)
             .filter(FtkTest.source_id == s.id)
             .order_by(FtkTest.test_date.desc())
             .first()
@@ -89,7 +99,9 @@ def get_100_percent_progress(db: Session = Depends(get_db)):
     progress_pct = round((tested_count / total_functional * 100.0) if total_functional > 0 else 0.0, 1)
     progress_pct = min(100.0, progress_pct)
 
-    active_alerts = db.query(WaterQualityAlert).filter(WaterQualityAlert.is_resolved == False).count()
+    active_alerts = scoped_query(db, WaterQualityAlert, tenant.gp_id).filter(
+        WaterQualityAlert.is_resolved == False
+    ).count()
 
     current_month_str = now.strftime("%B %Y")
     cycle_num = 1 if now.day <= 15 else 2
@@ -113,24 +125,27 @@ def get_100_percent_progress(db: Session = Depends(get_db)):
     )
 
 @router.get("/sources-status", response_model=List[WaterTestingSourceStatusResponse])
-def get_sources_testing_status(db: Session = Depends(get_db)):
+def get_sources_testing_status(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
     """
-    Returns testing status, last tested date, next due date, and overdue flag for all sources.
+    Returns testing status, last tested date, next due date, and overdue flag for all sources in active GP.
     """
-    sources = db.query(WaterSource).order_by(WaterSource.ward_no, WaterSource.source_code).all()
+    sources = scoped_query(db, WaterSource, tenant.gp_id).order_by(WaterSource.ward_no, WaterSource.source_code).all()
     now = datetime.now(timezone.utc)
     results = []
 
     for s in sources:
         latest_test = (
-            db.query(FtkTest)
+            scoped_query(db, FtkTest, tenant.gp_id)
             .filter(FtkTest.source_id == s.id)
             .order_by(FtkTest.test_date.desc())
             .first()
         )
-        total_tests = db.query(FtkTest).filter(FtkTest.source_id == s.id).count()
+        total_tests = scoped_query(db, FtkTest, tenant.gp_id).filter(FtkTest.source_id == s.id).count()
         active_alerts = (
-            db.query(WaterQualityAlert)
+            scoped_query(db, WaterQualityAlert, tenant.gp_id)
             .filter(WaterQualityAlert.source_id == s.id, WaterQualityAlert.is_resolved == False)
             .count()
         )
@@ -185,17 +200,20 @@ def get_sources_testing_status(db: Session = Depends(get_db)):
 @router.get("", response_model=List[FtkTestResponse])
 def get_water_tests(
     source_id: Optional[int] = Query(None),
-    db: Session = Depends(get_db)
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
-    """List recent FTK testing logs."""
-    query = db.query(FtkTest)
+    """List recent FTK testing logs for the active GP."""
+    query = scoped_query(db, FtkTest, tenant.gp_id)
     if source_id:
         query = query.filter(FtkTest.source_id == source_id)
 
-    tests = query.order_by(FtkTest.test_date.desc()).limit(100).all()
+    tests = query.order_by(FtkTest.test_date.desc()).offset(skip).limit(limit).all()
     results = []
     for t in tests:
-        src = db.query(WaterSource).filter(WaterSource.id == t.source_id).first()
+        src = scoped_query(db, WaterSource, tenant.gp_id).filter(WaterSource.id == t.source_id).first()
         tester = db.query(User).filter(User.id == t.tested_by_id).first()
         results.append(FtkTestResponse(
             id=t.id,
@@ -219,10 +237,11 @@ def get_water_tests(
 def log_ftk_water_test(
     payload: FtkTestCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["field_worker", "panchayat_officer", "admin"]))
+    current_user: User = Depends(require_roles(["field_worker", "panchayat_officer", "admin"])),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
 ):
     """
-    Log an FTK water test result and update PAI Indicator 5.
+    Log an FTK water test result and update PAI Indicator 5 for active GP.
     If unsafe reading is detected:
     - Creates an automatic WaterQualityAlert
     - Updates source water_quality_status
@@ -231,10 +250,7 @@ def log_ftk_water_test(
     source_id = payload.get_source_id()
     coliform = payload.get_coliform()
 
-    source = db.query(WaterSource).filter(WaterSource.id == source_id).first()
-    if not source:
-        source = db.query(WaterSource).first()
-        source_id = source.id if source else 1
+    source = get_scoped_or_404(db, WaterSource, source_id, tenant.gp_id, label="Water source")
 
     chem_status, is_safe = evaluate_water_safety(
         payload.ph,
@@ -245,7 +261,8 @@ def log_ftk_water_test(
 
     test_now = datetime.now(timezone.utc)
     new_test = FtkTest(
-        source_id=source_id,
+        gp_id=tenant.gp_id,
+        source_id=source.id,
         tested_by_id=current_user.id,
         test_date=test_now,
         ph=payload.ph,
@@ -269,17 +286,17 @@ def log_ftk_water_test(
     alerts_created = []
     if coliform:
         alert = WaterQualityAlert(
-            gp_id=source.gp_id if source else 1,
-            source_id=source_id,
+            gp_id=tenant.gp_id,
+            source_id=source.id,
             ftk_test_id=new_test.id,
             alert_type="coliform_contamination",
             severity="critical",
             parameter_name="coliform_bacteria",
             recorded_value="POSITIVE (Contaminated)",
             safe_limit="ABSENT (0 cfu/100ml)",
-            title=f"CRITICAL: Microbial Contamination at {source.name if source else f'Source #{source_id}'}",
-            message=f"H2S coliform strip test turned black/positive at {source.name if source else 'source'}. Water is biologically unsafe for drinking.",
-            remedial_action="1. Isolate distribution network immediately.\n2. Carry out super-chlorination using bleaching powder at 5 ppm (5 mg/L).\n3. Issue urgent boil-water advisory to all connected households in Ward {source.ward_no if source else 1}.\n4. Re-test after 24 hours.",
+            title=f"CRITICAL: Microbial Contamination at {source.name}",
+            message=f"H2S coliform strip test turned black/positive at {source.name}. Water is biologically unsafe for drinking.",
+            remedial_action=f"1. Isolate distribution network immediately.\n2. Carry out super-chlorination using bleaching powder at 5 ppm (5 mg/L).\n3. Issue urgent boil-water advisory to all connected households in Ward {source.ward_no}.\n4. Re-test after 24 hours.",
             is_resolved=False,
             created_at=test_now
         )
@@ -288,15 +305,15 @@ def log_ftk_water_test(
 
     if payload.ph < 6.5 or payload.ph > 8.5:
         alert = WaterQualityAlert(
-            gp_id=source.gp_id if source else 1,
-            source_id=source_id,
+            gp_id=tenant.gp_id,
+            source_id=source.id,
             ftk_test_id=new_test.id,
             alert_type="ph_deviation",
             severity="high",
             parameter_name="ph",
             recorded_value=f"{payload.ph:.2f}",
             safe_limit="6.5 - 8.5",
-            title=f"HIGH ALERT: pH Deviation ({payload.ph:.1f}) at {source.name if source else f'Source #{source_id}'}",
+            title=f"HIGH ALERT: pH Deviation ({payload.ph:.1f}) at {source.name}",
             message=f"pH level recorded at {payload.ph:.2f}, outside BIS 10500 safe drinking limit of 6.5 to 8.5.",
             remedial_action="Check alkaline/acid dosing systems. If acidic (<6.5), apply regulated lime treatment. Re-test source pH.",
             is_resolved=False,
@@ -307,15 +324,15 @@ def log_ftk_water_test(
 
     if payload.turbidity_ntu > 5.0:
         alert = WaterQualityAlert(
-            gp_id=source.gp_id if source else 1,
-            source_id=source_id,
+            gp_id=tenant.gp_id,
+            source_id=source.id,
             ftk_test_id=new_test.id,
             alert_type="turbidity_hazard",
             severity="high",
             parameter_name="turbidity_ntu",
             recorded_value=f"{payload.turbidity_ntu:.1f} NTU",
             safe_limit="< 5.0 NTU",
-            title=f"HIGH ALERT: Turbidity Exceedance ({payload.turbidity_ntu:.1f} NTU) at {source.name if source else f'Source #{source_id}'}",
+            title=f"HIGH ALERT: Turbidity Exceedance ({payload.turbidity_ntu:.1f} NTU) at {source.name}",
             message=f"High suspended particulates ({payload.turbidity_ntu:.1f} NTU) impairs disinfection efficiency.",
             remedial_action="Flush sediment from sump and overhead tank. Clean inlet gravel filters. Avoid pump distribution until sediment settles.",
             is_resolved=False,
@@ -326,15 +343,15 @@ def log_ftk_water_test(
 
     if payload.residual_chlorine_ppm < 0.2 and is_safe:
         alert = WaterQualityAlert(
-            gp_id=source.gp_id if source else 1,
-            source_id=source_id,
+            gp_id=tenant.gp_id,
+            source_id=source.id,
             ftk_test_id=new_test.id,
             alert_type="chlorination_failure",
             severity="warning",
             parameter_name="residual_chlorine_ppm",
             recorded_value=f"{payload.residual_chlorine_ppm:.2f} ppm",
             safe_limit="0.2 - 0.5 ppm",
-            title=f"WARNING: Low Residual Chlorine ({payload.residual_chlorine_ppm:.2f} ppm) at {source.name if source else f'Source #{source_id}'}",
+            title=f"WARNING: Low Residual Chlorine ({payload.residual_chlorine_ppm:.2f} ppm) at {source.name}",
             message=f"Chlorine level is below the minimum prescribed 0.2 ppm at consumer end.",
             remedial_action="Dose chlorinator with fresh bleaching powder (33% available chlorine). Verify at tail-end taps in 2 hours.",
             is_resolved=False,
@@ -343,22 +360,30 @@ def log_ftk_water_test(
         db.add(alert)
         alerts_created.append("chlorination_failure")
 
-    # Automatically increment FTK testing count for Indicator 5 if not yet at max
+    # Automatically increment FTK testing count for Indicator 5 if not yet at max (for this GP only)
     ind = db.query(Indicator).filter(Indicator.code == "IND_05").first()
     if ind:
-        dp = db.query(IndicatorDataPoint).filter(IndicatorDataPoint.indicator_id == ind.id).first()
+        dp = (
+            db.query(IndicatorDataPoint)
+            .filter(
+                IndicatorDataPoint.indicator_id == ind.id,
+                IndicatorDataPoint.gp_id == tenant.gp_id,
+            )
+            .order_by(IndicatorDataPoint.id.desc())
+            .first()
+        )
         if dp and dp.numerator_value is not None and dp.denominator_value is not None:
             if dp.numerator_value < dp.denominator_value:
                 dp.numerator_value += 1
-                recalculate_gp_metrics(db, gp_id=dp.gp_id)
+                recalculate_gp_metrics(db, gp_id=tenant.gp_id)
 
     log_audit_event(
         db=db,
         action="LOG_FTK_TEST",
         entity_type="FtkTest",
-        entity_id=f"Source-{source.id if source else source_id}",
+        entity_id=f"Source-{source.id}",
         new_values={
-            "source_code": source.source_code if source else f"WS-{source_id}",
+            "source_code": source.source_code,
             "ph": payload.ph,
             "turbidity": payload.turbidity_ntu,
             "chlorine": payload.residual_chlorine_ppm,
@@ -366,7 +391,8 @@ def log_ftk_water_test(
             "status": chem_status,
             "alerts_created": alerts_created
         },
-        performed_by=current_user
+        performed_by=current_user,
+        gp_id=tenant.gp_id,
     )
 
     db.commit()
@@ -398,10 +424,11 @@ def log_ftk_water_test(
 def get_water_quality_alerts(
     is_resolved: Optional[bool] = Query(None),
     source_id: Optional[int] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
-    """List active or resolved water quality alerts."""
-    query = db.query(WaterQualityAlert)
+    """List active or resolved water quality alerts for active GP."""
+    query = scoped_query(db, WaterQualityAlert, tenant.gp_id)
     if is_resolved is not None:
         query = query.filter(WaterQualityAlert.is_resolved == is_resolved)
     if source_id is not None:
@@ -410,7 +437,7 @@ def get_water_quality_alerts(
     alerts = query.order_by(WaterQualityAlert.is_resolved.asc(), WaterQualityAlert.created_at.desc()).all()
     results = []
     for a in alerts:
-        src = db.query(WaterSource).filter(WaterSource.id == a.source_id).first()
+        src = scoped_query(db, WaterSource, tenant.gp_id).filter(WaterSource.id == a.source_id).first()
         resolver = db.query(User).filter(User.id == a.resolved_by_id).first() if a.resolved_by_id else None
         results.append(WaterQualityAlertResponse(
             id=a.id,
@@ -442,14 +469,13 @@ def resolve_water_quality_alert(
     alert_id: int,
     payload: WaterQualityAlertResolve,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["panchayat_officer", "admin"]))
+    current_user: User = Depends(require_roles(["panchayat_officer", "admin"])),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
 ):
     """
     Panchayat Officer or Admin resolves an unsafe water quality alert after remedial action.
     """
-    alert = db.query(WaterQualityAlert).filter(WaterQualityAlert.id == alert_id).first()
-    if not alert:
-        raise HTTPException(status_code=404, detail="Water quality alert not found")
+    alert = get_scoped_or_404(db, WaterQualityAlert, alert_id, tenant.gp_id, label="Water quality alert")
 
     alert.is_resolved = True
     alert.resolved_at = datetime.now(timezone.utc)
@@ -458,7 +484,7 @@ def resolve_water_quality_alert(
 
     # If all alerts for this source are now resolved, restore source status to safe
     remaining_active = (
-        db.query(WaterQualityAlert)
+        scoped_query(db, WaterQualityAlert, tenant.gp_id)
         .filter(
             WaterQualityAlert.source_id == alert.source_id,
             WaterQualityAlert.id != alert.id,
@@ -466,7 +492,7 @@ def resolve_water_quality_alert(
         )
         .count()
     )
-    src = db.query(WaterSource).filter(WaterSource.id == alert.source_id).first()
+    src = scoped_query(db, WaterSource, tenant.gp_id).filter(WaterSource.id == alert.source_id).first()
     if src and remaining_active == 0:
         src.water_quality_status = "safe"
 
@@ -481,7 +507,8 @@ def resolve_water_quality_alert(
             "action_taken": payload.action_taken,
             "resolution_notes": alert.resolution_notes
         },
-        performed_by=current_user
+        performed_by=current_user,
+        gp_id=tenant.gp_id,
     )
 
     db.commit()
@@ -517,17 +544,18 @@ def resolve_water_quality_alert(
 @router.get("/reminders", response_model=List[WaterTestingReminderResponse])
 def get_testing_reminders(
     source_id: Optional[int] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
-    """List sent water testing reminders."""
-    query = db.query(WaterTestingReminder)
+    """List sent water testing reminders for active GP."""
+    query = scoped_query(db, WaterTestingReminder, tenant.gp_id)
     if source_id is not None:
         query = query.filter(WaterTestingReminder.source_id == source_id)
 
     reminders = query.order_by(WaterTestingReminder.created_at.desc()).limit(50).all()
     results = []
     for r in reminders:
-        src = db.query(WaterSource).filter(WaterSource.id == r.source_id).first()
+        src = scoped_query(db, WaterSource, tenant.gp_id).filter(WaterSource.id == r.source_id).first()
         results.append(WaterTestingReminderResponse(
             id=r.id,
             gp_id=r.gp_id,
@@ -550,19 +578,18 @@ def get_testing_reminders(
 def dispatch_testing_reminder(
     payload: WaterTestingReminderCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["panchayat_officer", "field_worker", "admin"]))
+    current_user: User = Depends(require_roles(["panchayat_officer", "field_worker", "admin"])),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
 ):
     """
     Dispatch a scheduled or overdue FTK testing reminder to Jal Bandhu / VWSC member via WhatsApp/SMS stub.
     """
-    source = db.query(WaterSource).filter(WaterSource.id == payload.source_id).first()
-    if not source:
-        raise HTTPException(status_code=404, detail="Water source not found")
+    source = get_scoped_or_404(db, WaterSource, payload.source_id, tenant.gp_id, label="Water source")
 
     due = payload.due_date or (datetime.now(timezone.utc).date() + timedelta(days=2))
 
     msg = (
-        f"🔔 [JalSetu Reminder - Karasangal GP]\n"
+        f"🔔 [JalSetu Reminder - {tenant.gp_name}]\n"
         f"Source: {source.name} ({source.source_code}), Ward {source.ward_no}\n"
         f"Action: FTK Water Quality Test is DUE by {due.strftime('%d-%b-%Y')}.\n"
         f"Recipient: {payload.recipient_name}\n"
@@ -570,7 +597,7 @@ def dispatch_testing_reminder(
     )
 
     reminder = WaterTestingReminder(
-        gp_id=source.gp_id,
+        gp_id=tenant.gp_id,
         source_id=source.id,
         reminder_type=payload.reminder_type or "routine_bi_weekly",
         recipient_name=payload.recipient_name or "Jal Bandhu",
@@ -594,7 +621,8 @@ def dispatch_testing_reminder(
             "channel": payload.channel,
             "due_date": str(due)
         },
-        performed_by=current_user
+        performed_by=current_user,
+        gp_id=tenant.gp_id,
     )
 
     db.commit()

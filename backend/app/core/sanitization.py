@@ -11,8 +11,8 @@ from typing import Optional
 # 10-digit Indian Mobile regex (starts with 6, 7, 8, or 9, optional +91 prefix)
 INDIAN_PHONE_REGEX = re.compile(r"^(?:\+91[\-\s]?)?[6-9]\d{9}$")
 
-# Karasangal GP House ID: KAR-W01-H001 to KAR-W06-H999
-HOUSE_ID_REGEX = re.compile(r"^KAR-W0[1-6]-H\d{3}$", re.IGNORECASE)
+# Multi-GP House ID format: {GPCODE}-W01-H001 (supports legacy KAR- prefix as well)
+HOUSE_ID_REGEX = re.compile(r"^[A-Z0-9]{2,12}-W\d{2}-H\d{3}$", re.IGNORECASE)
 
 # Dangerous HTML/Script pattern for XSS prevention
 XSS_PATTERNS = [
@@ -45,7 +45,7 @@ def validate_phone(phone: str) -> bool:
 
 def validate_house_id(house_id: str) -> bool:
     """
-    Validates Karasangal Gram Panchayat House ID (KAR-W0X-HYYY).
+    Validates multi-GP House ID format ({GPCODE}-WXX-HYYY, including legacy KAR- IDs).
     """
     if not house_id:
         return False
@@ -53,9 +53,9 @@ def validate_house_id(house_id: str) -> bool:
 
 def validate_coordinates(lat: Optional[float], lon: Optional[float]) -> bool:
     """
-    Validates that GPS coordinates fall within Tamil Nadu / Karasangal GP region
-    (Lat: 8.0 to 14.0 N, Lon: 76.0 to 81.5 E).
+    Validates that GPS coordinates fall within India geographic bounds
+    (Lat: 6.0 to 37.5 N, Lon: 68.0 to 97.5 E).
     """
     if lat is None or lon is None:
         return True
-    return 8.0 <= lat <= 14.5 and 76.0 <= lon <= 81.5
+    return 6.0 <= lat <= 37.5 and 68.0 <= lon <= 97.5

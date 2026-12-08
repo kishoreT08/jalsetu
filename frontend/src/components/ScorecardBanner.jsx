@@ -8,7 +8,7 @@ import {
 
 export default function ScorecardBanner({ scoreData, onOpenWeights, onOpenReport, onOpenDataEntry, onOpenEvidence, onOpenOfficialReports }) {
   const { t } = useTranslation();
-  const { isOfficerOrAdmin, canEnterData, canUploadEvidence } = useAuth();
+  const { isOfficerOrAdmin, canEnterIndicatorData, canUploadEvidence, activeGp } = useAuth();
 
   if (!scoreData) return null;
 
@@ -37,7 +37,10 @@ export default function ScorecardBanner({ scoreData, onOpenWeights, onOpenReport
         <div className="lg:col-span-7 space-y-4">
           <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-xs font-semibold text-sky-200">
             <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-            <span>Karasangal Gram Panchayat • Kundrathur Block</span>
+            <span>
+              {activeGp?.name || 'Karasangal Gram Panchayat'} • {activeGp?.block_name || 'Kundrathur'} Block
+              {activeGp?.lgd_code ? ` (LGD ${activeGp.lgd_code})` : ''}
+            </span>
           </div>
 
           <div>
@@ -119,7 +122,7 @@ export default function ScorecardBanner({ scoreData, onOpenWeights, onOpenReport
 
           {/* Action Buttons: Configure Weights, Data Entry, Evidence & Gram Sabha Report */}
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-            {canEnterData && (
+            {canEnterIndicatorData && (
               <button
                 onClick={onOpenDataEntry}
                 className="flex-1 sm:flex-initial inline-flex items-center justify-center space-x-1.5 px-3.5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-900 font-black text-xs shadow-md transition-all active:scale-95"

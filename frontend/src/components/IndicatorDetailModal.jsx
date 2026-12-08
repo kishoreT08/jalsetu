@@ -9,9 +9,13 @@ import {
 
 import { API_BASE } from '../config';
 
-export default function IndicatorDetailModal({ metric, onClose, onMetricUpdated, onOpenEvidenceUpload }) {
+export default function IndicatorDetailModal({ metric, onClose, onMetricUpdated, onOpenEvidenceUpload, onAskAI }) {
   const { t } = useTranslation();
-  const { isOfficerOrAdmin, canEnterData, canUploadEvidence, user } = useAuth();
+  const { isOfficerOrAdmin, canEnterIndicatorData, canUploadEvidence, user } = useAuth();
+  const [modalTab, setModalTab] = useState('overview'); // overview | ai
+  const [aiAdvice, setAiAdvice] = useState(null);
+  const [loadingAdvice, setLoadingAdvice] = useState(false);
+  const [adviceError, setAdviceError] = useState('');
   const [history, setHistory] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [evidenceList, setEvidenceList] = useState([]);
@@ -95,11 +99,136 @@ export default function IndicatorDetailModal({ metric, onClose, onMetricUpdated,
           </div>
           <button
             onClick={onClose}
+            aria-label="Close modal"
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {/* Modal Tab Switcher */}
+        <div className="flex items-center space-x-2 mt-4">
+          <button
+            type="button"
+            onClick={() => setModalTab('overview')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
+              modalTab === 'overview'
+                ? 'bg-jjm-600 text-white shadow-xs'
+                : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600'
+            }`}
+          >
+            Overview & Data Entry
+          </button>
+          <button
+            type="button"
+            data-testid="indicator-ai-suggestions-tab"
+            onClick={async () => {
+              setModalTab('ai');
+              if (!aiAdvice && !loadingAdvice) {
+                try {
+                  setLoadingAdvice(true);
+                  setAdviceError('');
+                  const res = await axios.get(`${API_BASE}/insights/indicator-advisor/${metric.indicator_code}`);
+                  setAiAdvice(res.data);
+                } catch (err) {
+                  setAdviceError(err.response?.data?.detail || 'Could not load AI suggestions.');
+                } finally {
+                  setLoadingAdvice(false);
+                }
+              }
+            }}
+            className={`inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
+              modalTab === 'ai'
+                ? 'bg-teal-600 text-white shadow-xs'
+                : 'bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200 border border-teal-200 dark:border-teal-800 hover:bg-teal-100 dark:hover:bg-teal-900/50'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>AI Suggestions</span>
+          </button>
+        </div>
+
+        {modalTab === 'ai' ? (
+          <div className="my-5 space-y-4">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200 border border-amber-300 dark:border-amber-700">
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span>AI suggestion, please verify</span>
+              </span>
+              {onAskAI && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onAskAI(metric);
+                  }}
+                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-xs"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Open in AI Chat</span>
+                </button>
+              )}
+            </div>
+
+            {loadingAdvice && (
+              <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                Loading deterministic indicator guidance...
+              </div>
+            )}
+            {adviceError && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-200">
+                {adviceError}
+              </div>
+            )}
+            {aiAdvice && (
+              <div className="space-y-3 text-xs">
+                <div className="p-3.5 rounded-xl bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800">
+                  <div className="font-bold text-teal-900 dark:text-teal-200 mb-1">
+                    Summary (Tier {aiAdvice.gap_tier || aiAdvice.tier} • Confidence: {aiAdvice.confidence})
+                  </div>
+                  <p className="text-slate-700 dark:text-slate-200 leading-relaxed">{aiAdvice.summary}</p>
+                </div>
+
+                {aiAdvice.causes?.length > 0 && (
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-700/40 border border-slate-200 dark:border-slate-700">
+                    <div className="font-bold text-slate-800 dark:text-slate-200 mb-1.5">Common Root Causes</div>
+                    <ul className="list-disc pl-4 space-y-1 text-slate-600 dark:text-slate-300">
+                      {aiAdvice.causes.map((c, idx) => <li key={idx}>{c}</li>)}
+                    </ul>
+                  </div>
+                )}
+
+                {aiAdvice.actions?.length > 0 && (
+                  <div className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                    <div className="font-bold text-slate-800 dark:text-slate-200 mb-2">Recommended Actions</div>
+                    <div className="space-y-2">
+                      {aiAdvice.actions.map((act, idx) => (
+                        <div key={idx} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-100 dark:border-slate-700">
+                          <div className="font-bold text-slate-800 dark:text-slate-100">{act.title}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            Owner: {act.owner_role} • Timeline: {act.due_in_days} days
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {aiAdvice.data_used?.length > 0 && (
+                  <details className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
+                    <summary className="font-bold cursor-pointer text-slate-700 dark:text-slate-200">
+                      Data used ({aiAdvice.data_used.length})
+                    </summary>
+                    <ul className="list-disc pl-4 mt-2 space-y-1 text-slate-600 dark:text-slate-300">
+                      {aiAdvice.data_used.map((d, idx) => <li key={idx}>{d}</li>)}
+                    </ul>
+                  </details>
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
 
         {/* Current Status Overview */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 my-5">
@@ -214,8 +343,8 @@ export default function IndicatorDetailModal({ metric, onClose, onMetricUpdated,
           )}
         </div>
 
-        {/* Field Worker & Officer/Admin Edit Form */}
-        {canEnterData ? (
+        {/* Authority-only Edit Form */}
+        {canEnterIndicatorData ? (
           <form onSubmit={handleSave} className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-700">
             <div className="flex items-center space-x-2 mb-3 text-jjm-600 dark:text-sky-400">
               <Sparkles className="w-4 h-4" />
@@ -324,7 +453,7 @@ export default function IndicatorDetailModal({ metric, onClose, onMetricUpdated,
         ) : (
           <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between">
             <span className="text-xs text-slate-500 dark:text-slate-400">
-              Read-only view for residents. Switch to Field Worker or Officer to record updates.
+              Read-only view. Only authorized Panchayat authorities can record indicator updates.
             </span>
             <button
               onClick={onClose}
@@ -333,6 +462,8 @@ export default function IndicatorDetailModal({ metric, onClose, onMetricUpdated,
               Close
             </button>
           </div>
+        )}
+          </>
         )}
 
       </div>

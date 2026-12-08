@@ -28,6 +28,13 @@ from app.schemas.schemas import (
     DesiltingPriorityItemResponse, SentinelNdwiLayerResponse
 )
 from app.api.deps import get_current_user, get_current_user_optional, require_roles
+from app.core.tenant import (
+    TenantContext,
+    get_tenant_context,
+    require_authenticated_tenant,
+    scoped_query,
+    get_scoped_or_404,
+)
 from app.services.audit_service import log_audit_event
 
 router = APIRouter()
@@ -48,8 +55,8 @@ def haversine_distance_meters(lat1: float, lon1: float, lat2: float, lon2: float
 
 
 def format_blockage_response(b: BlockageReport, db: Session) -> BlockageReportResponse:
-    wb = db.query(WaterBody).filter(WaterBody.id == b.water_body_id).first() if b.water_body_id else None
-    fc = db.query(FeederChannel).filter(FeederChannel.id == b.feeder_channel_id).first() if b.feeder_channel_id else None
+    wb = scoped_query(db, WaterBody, b.gp_id).filter(WaterBody.id == b.water_body_id).first() if b.water_body_id else None
+    fc = scoped_query(db, FeederChannel, b.gp_id).filter(FeederChannel.id == b.feeder_channel_id).first() if b.feeder_channel_id else None
     cleared_by = db.query(User).filter(User.id == b.cleared_by_id).first() if b.cleared_by_id else None
 
     return BlockageReportResponse(
@@ -96,19 +103,22 @@ def format_blockage_response(b: BlockageReport, db: Session) -> BlockageReportRe
 # 1. Unified Assets Endpoint (Ponds, Tanks, Wells, Feeder Channels)
 # --------------------------------------------------------------------------
 @router.get("/all")
-def get_all_water_assets(db: Session = Depends(get_db)):
+def get_all_water_assets(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
     """
-    Returns unified list of all water assets in Karasangal GP:
+    Returns unified list of all water assets in the active GP:
     - Ponds (Eris)
     - Tanks (Ooranis, Temple tanks)
     - Wells (Open wells, Borewells, OHTs)
     - Feeder channels (Varathu Vaikkal supply lines)
     Includes active blockage count, silt condition, and desilting status.
     """
-    sources = db.query(WaterSource).all()
-    bodies = db.query(WaterBody).all()
-    channels = db.query(FeederChannel).all()
-    open_blockages = db.query(BlockageReport).filter(BlockageReport.is_cleared == False).all()
+    sources = scoped_query(db, WaterSource, tenant.gp_id).all()
+    bodies = scoped_query(db, WaterBody, tenant.gp_id).all()
+    channels = scoped_query(db, FeederChannel, tenant.gp_id).all()
+    open_blockages = scoped_query(db, BlockageReport, tenant.gp_id).filter(BlockageReport.is_cleared == False).all()
 
     assets = []
 
@@ -165,8 +175,8 @@ def get_all_water_assets(db: Session = Depends(get_db)):
             except Exception:
                 coords = []
 
-        mid_lat = coords[len(coords) // 2][0] if coords else 12.9157
-        mid_lon = coords[len(coords) // 2][1] if coords else 80.0463
+        mid_lat = coords[len(coords) // 2][0] if coords else tenant.latitude
+        mid_lon = coords[len(coords) // 2][1] if coords else tenant.longitude
 
         assets.append({
             "id": 2000 + c.id,
@@ -197,14 +207,22 @@ def get_all_water_assets(db: Session = Depends(get_db)):
 # 2. Feeder Channels Endpoint
 # --------------------------------------------------------------------------
 @router.get("/channels", response_model=List[FeederChannelResponse])
-def get_feeder_channels(db: Session = Depends(get_db)):
+def get_feeder_channels(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
     """
-    Returns list of all feeder channels in Karasangal GP.
+    Returns list of all feeder channels in active GP.
     """
-    channels = db.query(FeederChannel).order_by(FeederChannel.channel_code).all()
+    channels = scoped_query(db, FeederChannel, tenant.gp_id).order_by(FeederChannel.channel_code).all()
     results = []
     for c in channels:
-        dest_wb = db.query(WaterBody).filter(WaterBody.id == c.destination_water_body_id).first() if c.destination_water_body_id else None
+        dest_wb = (
+            scoped_query(db, WaterBody, tenant.gp_id)
+            .filter(WaterBody.id == c.destination_water_body_id)
+            .first()
+            if c.destination_water_body_id else None
+        )
         results.append(FeederChannelResponse(
             id=c.id,
             gp_id=c.gp_id,
@@ -237,12 +255,13 @@ def get_blockage_reports(
     status_filter: Optional[str] = Query(None, description="Filter by status: reported, under_review, cleared"),
     asset_type: Optional[str] = Query(None, description="Filter by asset type: pond, tank, well, feeder_channel"),
     mgnregs_only: Optional[bool] = Query(False, description="Filter MGNREGS NRM tagged works only"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """
-    Lists public blockage reports with duplicate counts, before/after photos, and clearance proof.
+    Lists public blockage reports in active GP with duplicate counts, before/after photos, and clearance proof.
     """
-    query = db.query(BlockageReport)
+    query = scoped_query(db, BlockageReport, tenant.gp_id)
 
     if status_filter:
         query = query.filter(BlockageReport.status == status_filter)
@@ -263,23 +282,28 @@ def report_water_blockage(
     payload: BlockageReportCreate,
     response: Response,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional)
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """
-    Residents report a blockage with a pin (GPS lat/lon), photo, and one tap.
+    Residents report a blockage with a pin (GPS lat/lon), photo, and one tap in active GP.
     Automated duplicate merging:
-    - If another active blockage exists within 50 meters, merge as a duplicate report
+    - If another active blockage exists within 50 meters in the same GP, merge as a duplicate report
     - Increments duplicate_count on the primary ticket
     - Tags work as an MGNREGS NRM candidate and calculates desilting priority
     """
-    gp = db.query(GramPanchayat).first()
-    gp_id = gp.id if gp else 1
+    gp_id = tenant.gp_id
+
+    if payload.water_body_id is not None:
+        get_scoped_or_404(db, WaterBody, payload.water_body_id, gp_id, label="Water body")
+    if payload.feeder_channel_id is not None:
+        get_scoped_or_404(db, FeederChannel, payload.feeder_channel_id, gp_id, label="Feeder channel")
 
     if not payload.photo_url or not payload.photo_url.strip():
         raise HTTPException(status_code=400, detail="A photo of the blockage is mandatory for inspection.")
 
-    # Check for existing active blockage within 50 meters (geospatial duplicate merging)
-    active_reports = db.query(BlockageReport).filter(BlockageReport.is_cleared == False).all()
+    # Check for existing active blockage within 50 meters inside active GP
+    active_reports = scoped_query(db, BlockageReport, gp_id).filter(BlockageReport.is_cleared == False).all()
     existing_duplicate = None
     for rep in active_reports:
         dist = haversine_distance_meters(payload.latitude, payload.longitude, rep.latitude, rep.longitude)
@@ -305,7 +329,8 @@ def report_water_blockage(
             action="MERGE_WATER_BLOCKAGE_DUPLICATE",
             entity_type="BlockageReport",
             entity_id=str(existing_duplicate.id),
-            details=f"Merged duplicate blockage report from {payload.citizen_name or 'Resident'}. Total citizen reports: {existing_duplicate.duplicate_count}. Location: {payload.location_name}"
+            details=f"Merged duplicate blockage report from {payload.citizen_name or 'Resident'}. Total citizen reports: {existing_duplicate.duplicate_count}. Location: {payload.location_name}",
+            gp_id=gp_id,
         )
 
         response.status_code = status.HTTP_200_OK
@@ -313,7 +338,7 @@ def report_water_blockage(
 
     # Otherwise, create a new primary blockage ticket
     count = db.query(BlockageReport).count() + 1
-    ticket_no = f"BLK-{now_utc.year}-{count:03d}"
+    ticket_no = f"BLK-{tenant.gp_code}-{now_utc.year}-{count:03d}"
 
     # Calculate initial priority score based on severity and asset type
     severity_weights = {"critical": 90.0, "high": 75.0, "medium": 55.0, "low": 35.0}
@@ -364,7 +389,8 @@ def report_water_blockage(
         action="REPORT_WATER_BLOCKAGE",
         entity_type="BlockageReport",
         entity_id=str(new_report.id),
-        details=f"Resident submitted blockage ticket {new_report.ticket_no} at {new_report.location_name} (Lat: {new_report.latitude}, Lng: {new_report.longitude}). Type: {new_report.blockage_type}, Severity: {new_report.severity}."
+        details=f"Resident submitted blockage ticket {new_report.ticket_no} at {new_report.location_name} (Lat: {new_report.latitude}, Lng: {new_report.longitude}). Type: {new_report.blockage_type}, Severity: {new_report.severity}.",
+        gp_id=gp_id,
     )
 
     return format_blockage_response(new_report, db)
@@ -378,18 +404,17 @@ def clear_water_blockage(
     report_id: int,
     payload: BlockageClearanceRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["panchayat_officer", "admin"]))
+    current_user: User = Depends(require_roles(["panchayat_officer", "admin"])),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
 ):
     """
-    Officer verifies and officially marks a blockage as CLEARED.
+    Officer verifies and officially marks a blockage as CLEARED within active GP.
     Mandatory Requirements:
     - After-clearing photo proof (after_photo_url)
     - Officer sign-off notes (clearing_notes)
     - Updates feeder channel or water body status if linked
     """
-    report = db.query(BlockageReport).filter(BlockageReport.id == report_id).first()
-    if not report:
-        raise HTTPException(status_code=404, detail="Blockage report not found.")
+    report = get_scoped_or_404(db, BlockageReport, report_id, tenant.gp_id, label="Blockage report")
 
     if not payload.after_photo_url or not payload.after_photo_url.strip():
         raise HTTPException(status_code=400, detail="Mandatory after-clearing photo proof is required to verify clearance.")
@@ -409,14 +434,14 @@ def clear_water_blockage(
 
     # If linked to a feeder channel, update channel status to 'flowing' if no other active blockages
     if report.feeder_channel_id:
-        fc = db.query(FeederChannel).filter(FeederChannel.id == report.feeder_channel_id).first()
+        fc = scoped_query(db, FeederChannel, tenant.gp_id).filter(FeederChannel.id == report.feeder_channel_id).first()
         if fc:
             fc.status = "flowing"
             fc.last_cleared_date = date.today()
 
     # If linked to a water body, mark desilted / repaired
     if report.water_body_id:
-        wb = db.query(WaterBody).filter(WaterBody.id == report.water_body_id).first()
+        wb = scoped_query(db, WaterBody, tenant.gp_id).filter(WaterBody.id == report.water_body_id).first()
         if wb:
             wb.is_desilted = True
             wb.needs_repair = False
@@ -432,7 +457,8 @@ def clear_water_blockage(
         action="CLEAR_WATER_BLOCKAGE",
         entity_type="BlockageReport",
         entity_id=str(report.id),
-        details=f"Officer {current_user.full_name} verified and cleared blockage {report.ticket_no} with photo proof. Notes: {report.clearing_notes}"
+        details=f"Officer {current_user.full_name} verified and cleared blockage {report.ticket_no} with photo proof. Notes: {report.clearing_notes}",
+        gp_id=tenant.gp_id,
     )
 
     return format_blockage_response(report, db)
@@ -442,15 +468,18 @@ def clear_water_blockage(
 # 6. Rank Desilting Priorities & Tag MGNREGS NRM Candidates
 # --------------------------------------------------------------------------
 @router.get("/desilting-priorities", response_model=List[DesiltingPriorityItemResponse])
-def get_desilting_priorities(db: Session = Depends(get_db)):
+def get_desilting_priorities(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
     """
-    Ranks water bodies and feeder channels by desilting urgency:
+    Ranks water bodies and feeder channels by desilting urgency in the active GP:
     Score = (Active Blockages * 25) + (Silt/Repair Need * 30) + (Years Since Desilting * 10) + (Capacity * 5)
     Tags works as MGNREGS NRM candidates with estimated person-days and budget.
     """
-    bodies = db.query(WaterBody).all()
-    channels = db.query(FeederChannel).all()
-    blockages = db.query(BlockageReport).all()
+    bodies = scoped_query(db, WaterBody, tenant.gp_id).all()
+    channels = scoped_query(db, FeederChannel, tenant.gp_id).all()
+    blockages = scoped_query(db, BlockageReport, tenant.gp_id).all()
 
     candidates = []
 
@@ -523,8 +552,8 @@ def get_desilting_priorities(db: Session = Depends(get_db)):
             "mgnregs_estimated_person_days": person_days,
             "estimated_budget_inr": budget,
             "action_required": f"Desilt {c.length_meters}m channel length and clear vegetative obstructions",
-            "latitude": 12.9188,
-            "longitude": 80.0485
+            "latitude": tenant.latitude,
+            "longitude": tenant.longitude
         })
 
     # Sort descending by priority score and assign rank 1, 2, 3...
@@ -541,18 +570,20 @@ def get_desilting_priorities(db: Session = Depends(get_db)):
 # 7. Sentinel-2 Satellite NDWI Water Spread Layer
 # --------------------------------------------------------------------------
 @router.get("/satellite-ndwi", response_model=SentinelNdwiLayerResponse)
-def get_sentinel2_ndwi_layer(db: Session = Depends(get_db)):
+def get_sentinel2_ndwi_layer(
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
     """
     Returns water spread boundaries derived from European Space Agency (ESA) Copernicus Sentinel-2 MSI imagery
-    using Normalized Difference Water Index:
+    using Normalized Difference Water Index for the active Gram Panchayat:
     NDWI = (Band 3 Green - Band 8 NIR) / (Band 3 Green + Band 8 NIR)
     Threshold: NDWI > 0.15 identifies open water surface; 0.0 to 0.15 identifies saturated marsh/wet mud.
     Exposed as a separate, clearly labelled overlay layer on the map.
     """
-    bodies = db.query(WaterBody).all()
+    bodies = scoped_query(db, WaterBody, tenant.gp_id).all()
 
-    # Modelled Sentinel-2 water spread polygons for Karasangal water bodies
-    features = [
+    karasangal_features = [
         {
             "id": "sentinel2-ndwi-periya-eri",
             "name": "Karasangal Periya Eri Water Spread",
@@ -637,14 +668,46 @@ def get_sentinel2_ndwi_layer(db: Session = Depends(get_db)):
         }
     ]
 
+    if tenant.gp_code == "KAR" and any(b.body_code == "WB-KAR-ERI-01" for b in bodies):
+        features = karasangal_features
+    else:
+        features = []
+        for b in bodies:
+            full_ha = float(b.area_hectares or 1.0)
+            pct = 78.0 if b.is_desilted else 45.0
+            spread_ha = round(full_ha * (pct / 100.0), 2)
+            d = 0.0012
+            lat = b.latitude or tenant.latitude
+            lon = b.longitude or tenant.longitude
+            features.append({
+                "id": f"sentinel2-ndwi-{b.id}",
+                "name": f"{b.name} Water Spread",
+                "body_code": b.body_code,
+                "ndwi_mean": 0.34 if b.is_desilted else 0.12,
+                "water_classification": "Open Water (> 0.15)" if b.is_desilted else "Wet Mud / Silted Marsh (0.0 to 0.15)",
+                "water_spread_hectares": spread_ha,
+                "full_capacity_hectares": full_ha,
+                "water_spread_percentage": pct,
+                "estimated_water_depth_m": 2.0 if b.is_desilted else 0.8,
+                "fill_color": "#0ea5e9" if b.is_desilted else "#14b8a6",
+                "stroke_color": "#0284c7" if b.is_desilted else "#0f766e",
+                "coordinates": [
+                    [lat + d, lon - d],
+                    [lat + d, lon + d],
+                    [lat - d, lon + d],
+                    [lat - d, lon - d],
+                    [lat + d, lon - d],
+                ],
+            })
+
     total_spread = sum(f["water_spread_hectares"] for f in features)
     total_cap = sum(f["full_capacity_hectares"] for f in features)
     saturation = round((total_spread / total_cap * 100.0) if total_cap > 0 else 0.0, 1)
 
     return SentinelNdwiLayerResponse(
-        panchayat_name="Karasangal Gram Panchayat",
-        block_name="Kundrathur",
-        district_name="Kancheepuram",
+        panchayat_name=tenant.gp_name,
+        block_name=tenant.block_name,
+        district_name=tenant.district_name,
         satellite_mission="Copernicus Sentinel-2B MSI (10m Resolution)",
         pass_timestamp="2024-11-25T10:42:15Z (Recent Cloud-Free Pass)",
         resolution_meters=10,

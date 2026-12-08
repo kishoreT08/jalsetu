@@ -3,18 +3,23 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { speak, stopSpeaking } from '../utils/speech';
+import { AVAILABLE_LANGUAGES } from '../i18n';
 import { 
   Droplets, Volume2, VolumeX, Moon, Sun, UserCheck, ShieldCheck, 
-  Globe, Menu, X, CheckCircle2, ChevronDown, Download, Shield
+  Globe, Menu, X, CheckCircle2, ChevronDown, Download, Shield, Building2
 } from 'lucide-react';
 
-export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpenLoginModal, onOpenReportsModal, onOpenPrivacyModal }) {
+export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpenLoginModal, onOpenReportsModal, onOpenPrivacyModal, onOpenAdminGPs, onOpenRegisterGP }) {
   const { t, i18n } = useTranslation();
-  const { user, demoUsers, loginAsRole, isOfficerOrAdmin } = useAuth();
+  const { user, demoUsers, loginAsRole, isOfficerOrAdmin, isHigherRole, activeGp, allowedGps, publicGps, switchActiveGp } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
   const [roleModalOpen, setRoleModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+
+  const gpChoices = allowedGps.length > 0 ? allowedGps : publicGps;
+  const gpTitle = activeGp?.name || 'Karasangal Gram Panchayat';
+  const gpSubtitle = `${gpTitle} (LGD ${activeGp?.lgd_code || '224150'}) • ${activeGp?.block_name || 'Kundrathur'}, ${activeGp?.district_name || 'Kancheepuram'}`;
 
   const handleOpenLogin = () => {
     if (onOpenLoginModal) {
@@ -25,6 +30,9 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
   };
 
   const changeLanguage = (lng) => {
+    try {
+      sessionStorage.setItem('jalsetu_manual_lang', lng);
+    } catch (_) {}
     i18n.changeLanguage(lng);
   };
 
@@ -43,8 +51,16 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
   const getRoleBadgeColor = (role) => {
     switch (role) {
       case 'panchayat_officer':
+      case 'gp_officer':
         return 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300 border-purple-300';
+      case 'block_officer':
+        return 'bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-300 border-teal-300';
+      case 'district_officer':
+        return 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300 border-indigo-300';
+      case 'state_admin':
+        return 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/40 dark:text-cyan-300 border-cyan-300';
       case 'admin':
+      case 'super_admin':
         return 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300 border-rose-300';
       case 'field_worker':
         return 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 border-amber-300';
@@ -71,23 +87,63 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
                 <span className="text-xl sm:text-2xl font-black tracking-tight bg-gradient-to-r from-jjm-700 via-water-dark to-jjm-600 dark:from-sky-400 dark:to-teal-300 bg-clip-text text-transparent">
                   {t('appName')}
                 </span>
-                <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-300 border border-amber-300">
+                <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-300 border border-amber-300">
                   PAI Theme 4
                 </span>
               </div>
               <p className="text-xs font-medium text-slate-500 dark:text-slate-400 hidden sm:block">
-                {t('pilotGP')}
+                {gpSubtitle}
               </p>
             </div>
           </div>
 
-          {/* Controls: Audio Read-Aloud, Language, Role, Dark Mode */}
-          <div className="flex items-center space-x-2 sm:space-x-3">
+          {/* Controls: GP Switcher, Audio Read-Aloud, Language, Role, Dark Mode */}
+          <div className="flex items-center space-x-1 sm:space-x-2.5">
+            {gpChoices.length > 1 && !isHigherRole && (
+              <select
+                data-testid="gp-switcher"
+                aria-label="Switch Gram Panchayat"
+                value={activeGp?.id || ''}
+                onChange={(e) => switchActiveGp(Number(e.target.value))}
+                className="max-w-[155px] sm:max-w-[200px] px-2.5 py-1.5 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-xs font-bold text-jjm-800 dark:text-sky-200 truncate"
+                title={allowedGps.length > 1 ? 'Switch Active Gram Panchayat Scope' : 'Browse Public GP Portals'}
+              >
+                {gpChoices.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.gp_code} — {g.name.replace(' Gram Panchayat', '')}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {(user?.role === 'admin' || user?.role === 'super_admin') && onOpenAdminGPs && (
+              <button
+                data-testid="admin-gp-console-btn"
+                onClick={onOpenAdminGPs}
+                className="flex px-2.5 py-1.5 rounded-lg font-bold text-xs items-center space-x-1 bg-purple-50 hover:bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-200 border border-purple-200 dark:border-purple-800"
+                title="Manage Panchayats & User GP Access"
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">GPs</span>
+              </button>
+            )}
+
+            {onOpenRegisterGP && (
+              <button
+                data-testid="navbar-register-gp-btn"
+                onClick={onOpenRegisterGP}
+                className="hidden md:flex px-2.5 py-1.5 rounded-lg font-bold text-xs items-center space-x-1 bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/40 dark:text-teal-200 border border-teal-200 dark:border-teal-800"
+                title={t('onboarding.registerGpBtn')}
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                <span>{t('onboarding.registerGpBtn')}</span>
+              </button>
+            )}
             
             {/* Low Literacy Audio Read-Aloud Button */}
             <button
               onClick={handleReadAloudHeader}
-              className={`p-2 sm:px-3 sm:py-2 rounded-lg font-medium text-xs sm:text-sm flex items-center space-x-1.5 transition-all shadow-sm ${
+              className={`hidden sm:flex p-2 sm:px-3 sm:py-2 rounded-lg font-medium text-xs sm:text-sm items-center space-x-1.5 transition-all shadow-sm ${
                 isSpeaking 
                   ? 'bg-rose-600 text-white animate-pulse' 
                   : 'bg-jjm-50 hover:bg-jjm-100 text-jjm-700 dark:bg-slate-800 dark:text-sky-300 dark:hover:bg-slate-700'
@@ -100,38 +156,24 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
               </span>
             </button>
 
-            {/* Language Selector: EN / TA / HI */}
-            <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold">
-              <button
-                onClick={() => changeLanguage('en')}
-                className={`px-2 py-1 rounded transition-colors ${
-                  i18n.language === 'en'
-                    ? 'bg-white dark:bg-slate-700 text-jjm-700 dark:text-sky-300 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                }`}
-              >
-                EN
-              </button>
-              <button
-                onClick={() => changeLanguage('ta')}
-                className={`px-2 py-1 rounded transition-colors ${
-                  i18n.language === 'ta'
-                    ? 'bg-white dark:bg-slate-700 text-jjm-700 dark:text-sky-300 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                }`}
-              >
-                தமிழ்
-              </button>
-              <button
-                onClick={() => changeLanguage('hi')}
-                className={`px-2 py-1 rounded transition-colors ${
-                  i18n.language === 'hi'
-                    ? 'bg-white dark:bg-slate-700 text-jjm-700 dark:text-sky-300 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                }`}
-              >
-                हिन्दी
-              </button>
+            {/* Dynamic Plugin Language Switcher (auto-discovers locales/*.json) */}
+            <div data-testid="language-switcher" className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold">
+              {AVAILABLE_LANGUAGES.map((lng) => (
+                <button
+                  key={lng.code}
+                  data-testid={`lang-btn-${lng.code}`}
+                  onClick={() => changeLanguage(lng.code)}
+                  title={lng.needsReview ? `${lng.nativeName} (Machine translated — Needs Review)` : lng.nativeName}
+                  className={`px-2 py-1 rounded transition-colors flex items-center space-x-1 ${
+                    i18n.language === lng.code
+                      ? 'bg-white dark:bg-slate-700 text-jjm-700 dark:text-sky-300 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  }`}
+                >
+                  <span>{lng.label}</span>
+                  {lng.needsReview && <span className="text-[9px] text-amber-600">•</span>}
+                </button>
+              ))}
             </div>
 
             {/* Active User Role Badge & Switcher Modal Trigger */}
@@ -151,7 +193,7 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
             {/* Official Reports Modal Trigger */}
             <button
               onClick={onOpenReportsModal}
-              className="p-2 sm:px-3 sm:py-2 rounded-lg font-semibold text-xs sm:text-sm flex items-center space-x-1.5 transition-all shadow-sm bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800"
+              className="hidden sm:flex p-2 sm:px-3 sm:py-2 rounded-lg font-semibold text-xs sm:text-sm items-center space-x-1.5 transition-all shadow-sm bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800"
               title={t('nav.officialReports') || "Official Reports (PDF/Excel)"}
             >
               <Download className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -163,7 +205,7 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
             {/* Privacy Policy Trigger */}
             <button
               onClick={onOpenPrivacyModal}
-              className="p-2 sm:px-2.5 sm:py-2 rounded-lg font-semibold text-xs flex items-center space-x-1 transition-all bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700"
+              className="hidden sm:flex p-2 sm:px-2.5 sm:py-2 rounded-lg font-semibold text-xs items-center space-x-1 transition-all bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700"
               title={t('nav.privacyNotice') || "Privacy Policy"}
             >
               <ShieldCheck className="w-4 h-4 text-jjm-600 dark:text-sky-400" />
@@ -174,6 +216,8 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
 
             {/* Dark Mode Toggle */}
             <button
+              data-testid="theme-toggle-btn"
+              aria-label="Toggle Light/Dark Theme"
               onClick={toggleTheme}
               className="p-2 rounded-lg text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 transition-colors"
               title="Toggle Light/Dark Theme"

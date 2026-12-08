@@ -8,7 +8,7 @@ import { API_BASE } from '../config';
 
 export default function BillRunModal({ onClose, onBillRunCompleted }) {
   const { t } = useTranslation();
-  const { token } = useAuth();
+  const { token, activeGp } = useAuth();
 
   const now = new Date();
   const [billingMonth, setBillingMonth] = useState(now.getMonth() + 1);
@@ -42,7 +42,6 @@ export default function BillRunModal({ onClose, onBillRunCompleted }) {
 
       const config = token ? { headers: { Authorization: `Bearer ${token}` } } : {};
       const payload = {
-        gp_id: 1,
         billing_month: Number(billingMonth),
         billing_year: Number(billingYear),
         due_days: Number(dueDays)
@@ -128,7 +127,7 @@ export default function BillRunModal({ onClose, onBillRunCompleted }) {
           <div className="p-4 bg-sky-50 dark:bg-sky-950/30 rounded-2xl border border-sky-100 dark:border-sky-800/60 text-xs text-sky-800 dark:text-sky-200 flex items-start space-x-3">
             <Droplets className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
             <p className="leading-relaxed">
-              A monthly bill run issues demand notes to all active functional household tap connections (FHTC) in Karasangal Gram Panchayat. Any previous unpaid dues are automatically carried forward as arrears.
+              A monthly bill run issues demand notes to all active functional household tap connections (FHTC) in {activeGp?.name || 'Gram Panchayat'}. Any previous unpaid dues are automatically carried forward as arrears.
             </p>
           </div>
 

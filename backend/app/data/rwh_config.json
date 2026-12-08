@@ -1,0 +1,60 @@
+{
+  "cost_disclaimer": "Approximate planning cost ranges only; verify PWD/DRDA Schedule of Rates (SoR) with the Block Engineer before tendering.",
+  "rainfall_source_note": "District/Block normal meteorological baseline; verify with local IMD / TN PWD rain-gauge weather data.",
+  "runoff_coefficients": {
+    "rcc_concrete": 0.85,
+    "metal_sheet": 0.90,
+    "tile_terracotta": 0.75,
+    "asbestos_sheet": 0.80,
+    "default": 0.80
+  },
+  "structures": {
+    "storage_tank": {
+      "label": "Rooftop Storage Tank (Sump / HDPE)",
+      "approx_cost_min_inr": 35000,
+      "approx_cost_max_inr": 95000,
+      "approx_mid_cost_inr": 60000,
+      "cost_note": "Approximate; varies by 5,000L-15,000L capacity and civil masonry vs HDPE."
+    },
+    "recharge_pit": {
+      "label": "Filter Media Recharge Pit",
+      "approx_cost_min_inr": 18000,
+      "approx_cost_max_inr": 32000,
+      "approx_mid_cost_inr": 25000,
+      "cost_note": "Approximate; suitable for standard institutional rooftops with permeable soil."
+    },
+    "percolation_pit_with_bore": {
+      "label": "Percolation Pit with Recharge Bore Shaft",
+      "approx_cost_min_inr": 28000,
+      "approx_cost_max_inr": 48000,
+      "approx_mid_cost_inr": 38000,
+      "cost_note": "Approximate; recommended where clay topsoil overlays deeper aquifer or groundwater levels are falling."
+    },
+    "recharge_trench": {
+      "label": "Linear Recharge Trench with Filter Bed",
+      "approx_cost_min_inr": 35000,
+      "approx_cost_max_inr": 60000,
+      "approx_mid_cost_inr": 45000,
+      "cost_note": "Approximate; suited for large school/campus roofs with >30 sqm open yard space."
+    }
+  },
+  "budget_defaults": {
+    "lpcd_norm": 55.0,
+    "dry_year_rainfall_reduction_pct": 30.0,
+    "crisis_supply_disruption_pct": 40.0,
+    "monthly_rainfall_weights": {
+      "Jan": 0.02,
+      "Feb": 0.01,
+      "Mar": 0.01,
+      "Apr": 0.02,
+      "May": 0.04,
+      "Jun": 0.07,
+      "Jul": 0.10,
+      "Aug": 0.12,
+      "Sep": 0.13,
+      "Oct": 0.20,
+      "Nov": 0.18,
+      "Dec": 0.10
+    }
+  }
+}

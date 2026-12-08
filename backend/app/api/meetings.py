@@ -25,6 +25,10 @@ from app.schemas.schemas import (
     PublicDecisionTrackerResponse
 )
 from app.api.deps import get_current_user_optional, require_roles
+from app.core.tenant import (
+    TenantContext, get_tenant_context, require_authenticated_tenant,
+    scoped_query, get_scoped_or_404
+)
 from app.services.audit_service import log_audit_event
 
 router = APIRouter()
@@ -124,15 +128,13 @@ def build_meeting_summary(meeting: Meeting, indicators_map: Dict[int, Indicator]
 def create_meeting(
     payload: MeetingCreate,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
     current_user: Optional[User] = Depends(get_current_user_optional)
 ):
     """
-    Creates a new Gram Sabha or VWSC meeting.
-    Automatically initializes agenda items covering all 10 PAI Theme 4 indicators.
-    Carries over unfinished decisions from previous meeting in the Gram Panchayat.
+    Creates a new Gram Sabha or VWSC meeting strictly within active GP.
     """
-    gp = db.query(GramPanchayat).first()
-    gp_id = gp.id if gp else 1
+    gp_id = tenant.gp_id
 
     # Format title if none provided
     meeting_title = payload.title
@@ -197,6 +199,7 @@ def create_meeting(
             # Carry unfinished decision into the next meeting!
             prev_d = unfinished_prev_by_ind[ind.id]
             carried_decision = MeetingDecision(
+                gp_id=gp_id,
                 meeting_id=new_meeting.id,
                 indicator_id=ind.id,
                 resolution_number=res_no,
@@ -213,6 +216,7 @@ def create_meeting(
         else:
             # Fresh agenda item for this indicator
             fresh_decision = MeetingDecision(
+                gp_id=gp_id,
                 meeting_id=new_meeting.id,
                 indicator_id=ind.id,
                 resolution_number=res_no,
@@ -230,6 +234,7 @@ def create_meeting(
     # Also carry forward any general unfinished decisions
     for pd in other_unfinished:
         carried_general = MeetingDecision(
+            gp_id=gp_id,
             meeting_id=new_meeting.id,
             indicator_id=None,
             resolution_number=f"RES/{payload.meeting_date.year}/{new_meeting.id:02d}/GEN",
@@ -251,6 +256,7 @@ def create_meeting(
     if current_user:
         log_audit_event(
             db=db,
+            gp_id=gp_id,
             performed_by=current_user,
             action="CREATE_GRAM_SABHA_MEETING",
             entity_type="Meeting",
@@ -258,21 +264,22 @@ def create_meeting(
             details=f"Created meeting '{new_meeting.title}' with agenda for all 10 indicators. Carried over {len(unfinished_prev_by_ind) + len(other_unfinished)} unfinished items."
         )
 
-    # Maps for response building
+    # Maps for response building (tenant-scoped)
     indicators_map = {i.id: i for i in db.query(Indicator).all()}
-    meetings_map = {m.id: m for m in db.query(Meeting).all()}
+    meetings_map = {m.id: m for m in scoped_query(db, Meeting, gp_id).all()}
 
     return build_meeting_summary(new_meeting, indicators_map, meetings_map, include_decisions=True)
 
 
 @router.get("", response_model=List[MeetingSummaryResponse])
 def list_meetings(
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """
-    Lists all Gram Sabha and VWSC meetings with high-level decision & attendee metrics.
+    Lists all Gram Sabha and VWSC meetings strictly within the active GP.
     """
-    meetings = db.query(Meeting).order_by(desc(Meeting.meeting_date), desc(Meeting.id)).all()
+    meetings = scoped_query(db, Meeting, tenant.gp_id).order_by(desc(Meeting.meeting_date), desc(Meeting.id)).all()
     indicators_map = {i.id: i for i in db.query(Indicator).all()}
     meetings_map = {m.id: m for m in meetings}
 
@@ -282,17 +289,16 @@ def list_meetings(
 @router.get("/{meeting_id}", response_model=MeetingSummaryResponse)
 def get_meeting_detail(
     meeting_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """
-    Returns full details for a specific meeting, including all 10+ indicator agenda items and decisions.
+    Returns full details for a specific meeting strictly within the active GP.
     """
-    meeting = db.query(Meeting).filter(Meeting.id == meeting_id).first()
-    if not meeting:
-        raise HTTPException(status_code=404, detail="Meeting not found")
+    meeting = get_scoped_or_404(db, Meeting, meeting_id, tenant.gp_id, label="Meeting")
 
     indicators_map = {i.id: i for i in db.query(Indicator).all()}
-    meetings_map = {m.id: m for m in db.query(Meeting).all()}
+    meetings_map = {m.id: m for m in scoped_query(db, Meeting, tenant.gp_id).all()}
 
     return build_meeting_summary(meeting, indicators_map, meetings_map, include_decisions=True)
 
@@ -302,14 +308,13 @@ def update_meeting(
     meeting_id: int,
     payload: MeetingUpdate,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
     current_user: Optional[User] = Depends(get_current_user_optional)
 ):
     """
-    Updates meeting metadata (title, date, attendees, minutes notes).
+    Updates meeting metadata strictly within the active GP.
     """
-    meeting = db.query(Meeting).filter(Meeting.id == meeting_id).first()
-    if not meeting:
-        raise HTTPException(status_code=404, detail="Meeting not found")
+    meeting = get_scoped_or_404(db, Meeting, meeting_id, tenant.gp_id, label="Meeting")
 
     if payload.title is not None:
         meeting.title = payload.title
@@ -341,14 +346,13 @@ def update_meeting(
 def delete_meeting(
     meeting_id: int,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
     current_user: Optional[User] = Depends(get_current_user_optional)
 ):
     """
-    Deletes a meeting and its decisions.
+    Deletes a meeting and its decisions strictly within active GP.
     """
-    meeting = db.query(Meeting).filter(Meeting.id == meeting_id).first()
-    if not meeting:
-        raise HTTPException(status_code=404, detail="Meeting not found")
+    meeting = get_scoped_or_404(db, Meeting, meeting_id, tenant.gp_id, label="Meeting")
 
     db.delete(meeting)
     db.commit()
@@ -360,20 +364,13 @@ def update_meeting_decision(
     decision_id: int,
     payload: MeetingDecisionUpdate,
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
     current_user: Optional[User] = Depends(get_current_user_optional)
 ):
     """
-    Updates an agenda decision item:
-    - Status pipeline ('not_discussed', 'discussed', 'decided', 'in_progress', 'done')
-    - Discussion notes
-    - Decision summary
-    - Responsible person
-    - Deadline
-    - Resolution number
+    Updates an agenda decision item strictly within the active GP.
     """
-    decision = db.query(MeetingDecision).filter(MeetingDecision.id == decision_id).first()
-    if not decision:
-        raise HTTPException(status_code=404, detail="Meeting decision not found")
+    decision = get_scoped_or_404(db, MeetingDecision, decision_id, tenant.gp_id, label="Meeting decision")
 
     if payload.status is not None:
         if payload.status not in VALID_STATUSES:
@@ -407,6 +404,7 @@ def update_meeting_decision(
     if current_user:
         log_audit_event(
             db=db,
+            gp_id=tenant.gp_id,
             performed_by=current_user,
             action="UPDATE_MEETING_DECISION",
             entity_type="MeetingDecision",
@@ -415,7 +413,7 @@ def update_meeting_decision(
         )
 
     indicators_map = {i.id: i for i in db.query(Indicator).all()}
-    meetings_map = {m.id: m for m in db.query(Meeting).all()}
+    meetings_map = {m.id: m for m in scoped_query(db, Meeting, tenant.gp_id).all()}
 
     return build_decision_response(decision, indicators_map, meetings_map)
 
@@ -428,26 +426,21 @@ def get_public_decision_tracker(
     meeting_id: Optional[int] = Query(None, description="Filter by meeting ID"),
     overdue_only: Optional[bool] = Query(False, description="Filter only overdue decisions"),
     search: Optional[str] = Query(None, description="Search resolution, topic, notes, or responsible person"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """
-    Public Decision Tracker Page Endpoint:
-    Accessible to all citizens without login.
-    Displays all Gram Sabha resolutions, indicator linkage, status pipeline, and overdue flags.
+    Public Decision Tracker Endpoint scoped strictly to the active GP.
     """
-    gp = db.query(GramPanchayat).first()
-    gp_name = gp.name if gp else "Karasangal Gram Panchayat"
-    block_name = gp.block_name if gp else "Kundrathur"
-    district_name = gp.district_name if gp else "Kancheepuram"
+    gp_name = tenant.gp_name
+    block_name = tenant.block_name
+    district_name = tenant.district_name
 
     indicators_map = {i.id: i for i in db.query(Indicator).all()}
-    meetings_map = {m.id: m for m in db.query(Meeting).all()}
+    meetings_map = {m.id: m for m in scoped_query(db, Meeting, tenant.gp_id).all()}
 
-    query = db.query(MeetingDecision).join(Meeting, MeetingDecision.meeting_id == Meeting.id)
-
-    # Filter by GP if meetings belong to GP
-    if gp:
-        query = query.filter(Meeting.gp_id == gp.id)
+    query = scoped_query(db, MeetingDecision, tenant.gp_id).join(Meeting, MeetingDecision.meeting_id == Meeting.id)
+    query = query.filter(Meeting.gp_id == tenant.gp_id)
 
     all_decisions = query.order_by(desc(Meeting.meeting_date), desc(MeetingDecision.id)).all()
 
@@ -508,18 +501,17 @@ def get_public_decision_tracker(
 
 @router.post("/seed-demo", response_model=Dict[str, Any])
 def seed_demo_meetings(
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
 ):
     """
-    Seeds 2 demo Gram Sabha meetings with realistic data across all 10 indicators,
-    including carried-over decisions and overdue items for instant verification.
+    Seeds 2 demo Gram Sabha meetings strictly within active GP if empty.
     """
-    existing_count = db.query(Meeting).count()
+    existing_count = scoped_query(db, Meeting, tenant.gp_id).count()
     if existing_count > 0:
-        return {"status": "skipped", "message": f"Already has {existing_count} meetings in database"}
+        return {"status": "skipped", "message": f"Already has {existing_count} meetings in GP"}
 
-    gp = db.query(GramPanchayat).first()
-    gp_id = gp.id if gp else 1
+    gp_id = tenant.gp_id
     indicators = db.query(Indicator).order_by(Indicator.number.asc()).all()
 
     # Meeting 1: Held 45 days ago (Q1 Gram Sabha)
@@ -551,6 +543,7 @@ def seed_demo_meetings(
         res_no = f"RES/{m1_date.year}/{meeting_1.id:02d}/IND{ind.number:02d}"
         if ind.number in [1, 2, 5]:
             d = MeetingDecision(
+                gp_id=gp_id,
                 meeting_id=meeting_1.id,
                 indicator_id=ind.id,
                 resolution_number=res_no,
@@ -565,6 +558,7 @@ def seed_demo_meetings(
         elif ind.number in [3, 4]:
             # Overdue item: deadline was 10 days ago!
             d = MeetingDecision(
+                gp_id=gp_id,
                 meeting_id=meeting_1.id,
                 indicator_id=ind.id,
                 resolution_number=res_no,
@@ -579,6 +573,7 @@ def seed_demo_meetings(
         elif ind.number == 6:
             # Overdue item: deadline was 5 days ago!
             d = MeetingDecision(
+                gp_id=gp_id,
                 meeting_id=meeting_1.id,
                 indicator_id=ind.id,
                 resolution_number=res_no,
@@ -592,6 +587,7 @@ def seed_demo_meetings(
             )
         elif ind.number in [7, 8]:
             d = MeetingDecision(
+                gp_id=gp_id,
                 meeting_id=meeting_1.id,
                 indicator_id=ind.id,
                 resolution_number=res_no,
@@ -605,6 +601,7 @@ def seed_demo_meetings(
             )
         else:
             d = MeetingDecision(
+                gp_id=gp_id,
                 meeting_id=meeting_1.id,
                 indicator_id=ind.id,
                 resolution_number=res_no,
@@ -644,6 +641,7 @@ def seed_demo_meetings(
         res_no = f"RES/{m2_date.year}/{meeting_2.id:02d}/IND{ind.number:02d}"
         if ind.number in [1, 2, 5]:
             fresh_d = MeetingDecision(
+                gp_id=gp_id,
                 meeting_id=meeting_2.id,
                 indicator_id=ind.id,
                 resolution_number=res_no,
@@ -661,6 +659,7 @@ def seed_demo_meetings(
             # Carried over from Meeting 1!
             prev_d = next(d for d in m1_decisions if d.indicator_id == ind.id)
             carried_d = MeetingDecision(
+                gp_id=gp_id,
                 meeting_id=meeting_2.id,
                 indicator_id=ind.id,
                 resolution_number=res_no,

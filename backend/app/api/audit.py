@@ -9,6 +9,7 @@ from app.core.database import get_db
 from app.models.models import AuditLog, User, UserRole
 from app.schemas.schemas import AuditLogResponse
 from app.api.deps import require_roles
+from app.core.tenant import TenantContext, require_authenticated_tenant, scoped_query
 from app.services.backup_service import (
     create_backup, list_backups, restore_backup, get_backup_directory
 )
@@ -30,13 +31,14 @@ def get_audit_logs(
     entity_type: Optional[str] = Query(None, description="Filter by entity type"),
     limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(require_authenticated_tenant),
     current_user: User = Depends(require_roles([UserRole.PANCHAYAT_OFFICER.value, UserRole.ADMIN.value]))
 ):
     """
-    Audit log inspector for transparency and accountability.
+    Audit log inspector strictly scoped to the authenticated user's GP.
     Restricted to Panchayat Officer and Admin roles.
     """
-    query = db.query(AuditLog)
+    query = scoped_query(db, AuditLog, tenant.gp_id)
     if action:
         query = query.filter(AuditLog.action == action)
     if entity_type:
