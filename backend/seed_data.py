@@ -33,6 +33,7 @@ from app.models.models import (
 )
 from app.services.scoring_service import calculate_metric_achievement
 from app.services.rollup_service import refresh_all_rollup_summaries
+from app.services.lgd_service import seed_lgd_directory_from_csv
 
 def seed():
     print("[SEED] Resetting database tables for multi-GP normalized schema...")
@@ -1779,6 +1780,9 @@ def seed():
 
     print("[SEED] 32. Computing initial Phase M2 precomputed roll-up summary tables...")
     refresh_all_rollup_summaries(db)
+
+    print("[SEED] 33. Seeding Official LGD Directory Catalog from CSV (Phase M3)...")
+    seed_lgd_directory_from_csv(db)
 
     db.close()
     print("[SEED] SUCCESS: Pilot Karasangal GP + Sample/No-Data GPs + M2 Oversight Roles seeded cleanly!")

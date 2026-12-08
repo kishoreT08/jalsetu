@@ -235,6 +235,11 @@ def get_tenant_context(
         gp = db.query(GramPanchayat).filter(GramPanchayat.id == active_gp_id).first()
         if not gp:
             raise HTTPException(status_code=404, detail="Assigned Gram Panchayat not found.")
+        if gp.status == "pending":
+            raise HTTPException(
+                status_code=403,
+                detail="This Gram Panchayat registration is pending approval and cannot access portal features yet.",
+            )
         if gp.status == "suspended" and current_user.role not in (UserRole.ADMIN.value, UserRole.SUPER_ADMIN.value):
             raise HTTPException(status_code=403, detail="This Gram Panchayat portal is currently suspended.")
         return _build_context(db, gp, current_user, allowed)
@@ -280,7 +285,12 @@ def require_authenticated_tenant(
     gp = db.query(GramPanchayat).filter(GramPanchayat.id == active_gp_id).first()
     if not gp:
         raise HTTPException(status_code=404, detail="Assigned Gram Panchayat not found.")
-    if gp.status == "suspended" and current_user.role != UserRole.ADMIN.value:
+    if gp.status == "pending":
+        raise HTTPException(
+            status_code=403,
+            detail="This Gram Panchayat registration is pending approval and cannot access portal features yet.",
+        )
+    if gp.status == "suspended" and current_user.role not in (UserRole.ADMIN.value, UserRole.SUPER_ADMIN.value):
         raise HTTPException(status_code=403, detail="This Gram Panchayat portal is currently suspended.")
     return _build_context(db, gp, current_user, allowed)
 

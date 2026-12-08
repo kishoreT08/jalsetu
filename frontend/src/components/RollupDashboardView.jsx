@@ -96,6 +96,7 @@ export default function RollupDashboardView() {
 
   const [dashboard, setDashboard] = useState(null);
   const [trends, setTrends] = useState([]);
+  const [regRequests, setRegRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -121,18 +122,33 @@ export default function RollupDashboardView() {
       if (targetScope.id !== null && targetScope.id !== undefined) trendParams.target_id = targetScope.id;
 
       const headers = { Authorization: `Bearer ${token}` };
-      const [dashRes, trendRes] = await Promise.all([
+      const [dashRes, trendRes, reqRes] = await Promise.all([
         axios.get(`${API_BASE}/rollup/dashboard`, { params, headers }),
         axios.get(`${API_BASE}/rollup/trends`, { params: trendParams, headers }),
+        axios.get(`${API_BASE}/onboarding/requests`, { headers }).catch(() => ({ data: [] })),
       ]);
       setDashboard(dashRes.data);
       setTrends(trendRes.data?.series || []);
+      setRegRequests(reqRes.data || []);
     } catch (err) {
       setErrorMsg(err.response?.data?.detail || 'Failed to load roll-up dashboard.');
     } finally {
       setLoading(false);
     }
   }, [token, targetScope, page, pageSize, search, filterStatus, sortBy, staleDays]);
+
+  const handleDecision = async (reqId, action) => {
+    try {
+      await axios.post(
+        `${API_BASE}/onboarding/requests/${reqId}/decision`,
+        { action, review_notes: `Reviewed via Oversight Console (${action})` },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      await fetchRollupData();
+    } catch (err) {
+      setErrorMsg(err.response?.data?.detail || `Failed to ${action} registration.`);
+    }
+  };
 
   useEffect(() => {
     fetchRollupData();
@@ -659,6 +675,80 @@ export default function RollupDashboardView() {
             </button>
           </div>
         </div>
+      </div>
+
+      {/* GP Onboarding Registration Approvals Queue */}
+      <div
+        data-testid="rollup-approvals-panel"
+        className="p-5 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm space-y-3"
+      >
+        <div className="flex items-center justify-between">
+          <h2 className="font-black text-sm text-slate-900 dark:text-white flex items-center space-x-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            <span>{t('onboarding.approvalsTitle')}</span>
+          </h2>
+          <span className="text-[11px] font-bold text-slate-500">
+            {regRequests.filter((r) => r.status === 'pending').length} {t('onboarding.pendingCountLabel')}
+          </span>
+        </div>
+
+        {regRequests.length === 0 ? (
+          <div className="py-4 text-center text-xs text-slate-400">
+            {t('onboarding.noRegRequests')}
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100 dark:divide-slate-700 text-xs">
+            {regRequests.map((req) => (
+              <div
+                key={req.id}
+                data-testid={`reg-request-${req.lgd_code}`}
+                className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+              >
+                <div>
+                  <div className="font-bold text-slate-900 dark:text-white">
+                    {req.gp_name} <span className="font-mono text-jjm-600">({req.gp_code})</span> • LGD {req.lgd_code}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {req.block_name}, {req.district_name} • {req.officer_name} ({req.officer_phone}) •{' '}
+                    <strong className="uppercase">{req.status}</strong>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-2">
+                  {req.status !== 'approved' && (
+                    <button
+                      type="button"
+                      onClick={() => handleDecision(req.id, 'approve')}
+                      data-testid={`approve-gp-${req.lgd_code}`}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                    >
+                      {t('onboarding.approveBtn')}
+                    </button>
+                  )}
+                  {req.status === 'pending' && (
+                    <button
+                      type="button"
+                      onClick={() => handleDecision(req.id, 'reject')}
+                      data-testid={`reject-gp-${req.lgd_code}`}
+                      className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold"
+                    >
+                      {t('onboarding.rejectBtn')}
+                    </button>
+                  )}
+                  {req.status === 'approved' && (
+                    <button
+                      type="button"
+                      onClick={() => handleDecision(req.id, 'suspend')}
+                      data-testid={`suspend-gp-${req.lgd_code}`}
+                      className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold"
+                    >
+                      {t('onboarding.suspendBtn')}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -152,6 +152,7 @@ class WaterSource(Base):
     id = Column(Integer, primary_key=True, index=True)
     gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     source_code = Column(String(50), index=True, nullable=False) # e.g. SRC-OHT-01 or ADP-OHT-01
+    external_key = Column(String(80), index=True, nullable=True)
     name = Column(String(150), nullable=False)
     source_type = Column(String(40), nullable=False) # overhead_tank, borewell, open_well, ro_plant, piped_network
     ward_no = Column(Integer, nullable=False)
@@ -180,6 +181,7 @@ class WaterBody(Base):
     id = Column(Integer, primary_key=True, index=True)
     gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     body_code = Column(String(50), index=True, nullable=False) # e.g. WB-ERI-01
+    external_key = Column(String(80), index=True, nullable=True)
     name = Column(String(150), nullable=False)
     body_type = Column(String(40), nullable=False) # eri_lake, kulam_pond, oorani, temple_tank, check_dam
     area_hectares = Column(Float, nullable=True)
@@ -206,6 +208,7 @@ class Household(Base):
     water_source_id = Column(Integer, ForeignKey("water_sources.id"), nullable=True)
     house_id = Column(String(50), index=True, nullable=False) # e.g. KAR-W01-H001 or {GPCODE}-W01-H001
     legacy_house_id = Column(String(50), index=True, nullable=True)
+    external_key = Column(String(80), index=True, nullable=True)
     resident_name = Column(String(120), nullable=False) # masked in public/resident responses
     ward_no = Column(Integer, nullable=False, index=True)
     has_tap_connection = Column(Boolean, default=True)
@@ -576,6 +579,7 @@ class HouseholdWaterBill(Base):
     gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     household_id = Column(Integer, ForeignKey("households.id"), nullable=False, index=True)
     bill_number = Column(String(80), index=True, nullable=False)
+    external_key = Column(String(80), index=True, nullable=True)
     billing_month = Column(Integer, nullable=False) # 1-12
     billing_year = Column(Integer, nullable=False)  # 2024
     bill_date = Column(Date, nullable=False)
@@ -918,6 +922,7 @@ class PublicBuilding(Base):
     id = Column(Integer, primary_key=True, index=True)
     gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True, default=1)
     building_code = Column(String(40), nullable=False, index=True)
+    external_key = Column(String(80), index=True, nullable=True)
     name = Column(String(150), nullable=False)
     building_type = Column(String(50), nullable=False)  # school, anganwadi, panchayat_office, health_subcenter, community_hall
     ward_no = Column(Integer, nullable=False, default=1)
@@ -1086,6 +1091,136 @@ class GPScoreSnapshot(Base):
     data_completeness_pct = Column(Float, nullable=False, default=0.0)
     priority_a_count = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime, default=utcnow)
+
+
+# ----------------------------------------------------
+# 38. Phase M3: Official LGD Directory, OTP Verification, GP Onboarding & Bulk Imports
+# ----------------------------------------------------
+class LgdDirectoryEntry(Base):
+    """Official Local Government Directory catalog imported from CSV."""
+    __tablename__ = "lgd_directory"
+
+    id = Column(Integer, primary_key=True, index=True)
+    state_lgd_code = Column(String(30), nullable=False, index=True)
+    state_name = Column(String(120), nullable=False)
+    district_lgd_code = Column(String(30), nullable=False, index=True)
+    district_name = Column(String(120), nullable=False)
+    block_lgd_code = Column(String(30), nullable=False, index=True)
+    block_name = Column(String(120), nullable=False)
+    gp_lgd_code = Column(String(30), unique=True, nullable=False, index=True)
+    gp_name = Column(String(150), nullable=False, index=True)
+    suggested_gp_code = Column(String(12), nullable=False)
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class OtpVerification(Base):
+    """Phone OTP verification challenge via OTPProvider abstraction."""
+    __tablename__ = "otp_verifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    phone = Column(String(20), nullable=False, index=True)
+    purpose = Column(String(40), nullable=False, default="gp_registration")
+    otp_code_hash = Column(String(128), nullable=False)
+    provider_name = Column(String(40), nullable=False, default="stub")
+    attempts = Column(Integer, nullable=False, default=0)
+    is_verified = Column(Boolean, nullable=False, default=False)
+    verified_token = Column(String(100), unique=True, nullable=True, index=True)
+    expires_at = Column(DateTime, nullable=False)
+    verified_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+
+
+class GPRegistrationRequest(Base):
+    """Self-service Gram Panchayat registration & Block/District approval workflow."""
+    __tablename__ = "gp_registration_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    lgd_code = Column(String(30), nullable=False, index=True)
+    gp_code = Column(String(12), nullable=False, index=True)
+    gp_name = Column(String(150), nullable=False)
+    state_lgd_code = Column(String(30), nullable=False)
+    state_name = Column(String(120), nullable=False)
+    district_lgd_code = Column(String(30), nullable=False, index=True)
+    district_name = Column(String(120), nullable=False)
+    block_lgd_code = Column(String(30), nullable=False, index=True)
+    block_name = Column(String(120), nullable=False)
+
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True)
+    applicant_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    officer_name = Column(String(120), nullable=False)
+    officer_email = Column(String(120), nullable=False)
+    officer_phone = Column(String(20), nullable=False)
+    phone_verified = Column(Boolean, nullable=False, default=False)
+    privacy_notice_version = Column(String(40), nullable=False, default="DPDP-2023-M3-v1")
+    languages = Column(JSON, nullable=False, default=lambda: ["en", "ta"])
+
+    status = Column(String(20), nullable=False, default="pending", index=True)  # pending, approved, rejected, suspended
+    reviewed_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    review_notes = Column(Text, nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+    gram_panchayat = relationship("GramPanchayat")
+    applicant_user = relationship("User", foreign_keys=[applicant_user_id])
+    reviewed_by = relationship("User", foreign_keys=[reviewed_by_id])
+
+
+class DataImportBatch(Base):
+    """Tracks CSV/Excel dry-run previews, committed bulk imports, quality reports, and rollbacks."""
+    __tablename__ = "data_import_batches"
+
+    id = Column(Integer, primary_key=True, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True)
+    uploaded_by_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    entity_type = Column(String(40), nullable=False, index=True)  # households, water_sources, water_bodies, public_buildings, opening_bills
+    filename = Column(String(200), nullable=False)
+    file_format = Column(String(16), nullable=False)  # csv, xlsx
+    file_size_bytes = Column(Integer, nullable=False, default=0)
+    conflict_mode = Column(String(20), nullable=False, default="skip")  # skip, update
+    status = Column(String(20), nullable=False, default="preview", index=True)  # preview, committed, rolled_back, failed
+
+    total_rows = Column(Integer, nullable=False, default=0)
+    valid_rows = Column(Integer, nullable=False, default=0)
+    error_rows = Column(Integer, nullable=False, default=0)
+    inserted_count = Column(Integer, nullable=False, default=0)
+    updated_count = Column(Integer, nullable=False, default=0)
+    skipped_count = Column(Integer, nullable=False, default=0)
+
+    errors_json = Column(JSON, nullable=False, default=list)
+    preview_rows_json = Column(JSON, nullable=False, default=list)
+    quality_report_json = Column(JSON, nullable=False, default=dict)
+    staged_payload_json = Column(JSON, nullable=False, default=list)
+
+    audit_log_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+    committed_at = Column(DateTime, nullable=True)
+    rolled_back_at = Column(DateTime, nullable=True)
+    rolled_back_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+    gram_panchayat = relationship("GramPanchayat")
+    uploaded_by = relationship("User", foreign_keys=[uploaded_by_id])
+    rolled_back_by = relationship("User", foreign_keys=[rolled_back_by_id])
+
+
+class DataImportItem(Base):
+    """Row-level lineage & before-state snapshot enabling exact whole-batch rollback."""
+    __tablename__ = "data_import_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    batch_id = Column(Integer, ForeignKey("data_import_batches.id"), nullable=False, index=True)
+    gp_id = Column(Integer, ForeignKey("gram_panchayats.id"), nullable=False, index=True)
+    entity_type = Column(String(40), nullable=False)
+    record_id = Column(Integer, nullable=False, index=True)
+    external_key = Column(String(80), nullable=False, index=True)
+    operation = Column(String(20), nullable=False)  # insert, update
+    before_state_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+
+    batch = relationship("DataImportBatch")
+
 
 
 

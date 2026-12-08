@@ -7,7 +7,7 @@ from app.core.config import settings
 from app.core.database import Base, engine, SessionLocal
 from app.core.rate_limiter import RateLimitMiddleware
 from app.models.models import Indicator
-from app.api import auth, indicators, households, assets, water_tests, grievances, audit, reports, evidence, billing, meetings, tasks, water_assets, supply_checks, ai, insights, gp_public, admin_gps, rollup
+from app.api import auth, indicators, households, assets, water_tests, grievances, audit, reports, evidence, billing, meetings, tasks, water_assets, supply_checks, ai, insights, gp_public, admin_gps, rollup, onboarding, imports
 
 # Create tables if not existing
 Base.metadata.create_all(bind=engine)
@@ -101,6 +101,8 @@ app.include_router(insights.router, prefix=f"{settings.API_V1_STR}/insights", ta
 app.include_router(gp_public.router, prefix=f"{settings.API_V1_STR}", tags=["Multi-GP Public Routes"])
 app.include_router(admin_gps.router, prefix=f"{settings.API_V1_STR}/admin", tags=["Multi-GP Admin Management"])
 app.include_router(rollup.router, prefix=f"{settings.API_V1_STR}/rollup", tags=["Multi-Panchayat Roll-Ups"])
+app.include_router(onboarding.router, prefix=f"{settings.API_V1_STR}/onboarding", tags=["Phase M3 GP Onboarding & LGD"])
+app.include_router(imports.router, prefix=f"{settings.API_V1_STR}/import", tags=["Phase M3 Bulk Data Import"])
 
 @app.get("/")
 def root():

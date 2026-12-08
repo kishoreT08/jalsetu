@@ -31,8 +31,10 @@ import AssistantPanel from './components/AssistantPanel';
 import AdminGPModal from './components/AdminGPModal';
 import PublicGPPage from './components/PublicGPPage';
 import RollupDashboardView from './components/RollupDashboardView';
+import GPRegistrationModal from './components/GPRegistrationModal';
+import OnboardingWizardView from './components/OnboardingWizardView';
 import { 
-  BarChart3, MapPin, Home, Wrench, FileSpreadsheet, 
+  BarChart3, MapPin, Home, Wrench, FileSpreadsheet, Upload,
   AlertCircle, History, Sliders, Volume2, ListFilter, Camera, IndianRupee, Users, ListTodo, Droplets, Sparkles, Layers
 } from 'lucide-react';
 
@@ -54,6 +56,7 @@ export default function App() {
   const [reportsDownloadModalOpen, setReportsDownloadModalOpen] = useState(false);
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
   const [adminGpModalOpen, setAdminGpModalOpen] = useState(false);
+  const [registerGpModalOpen, setRegisterGpModalOpen] = useState(false);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [dataEntryModalOpen, setDataEntryModalOpen] = useState(false);
   const [dataEntryMetric, setDataEntryMetric] = useState(null);
@@ -73,6 +76,10 @@ export default function App() {
   };
 
   const fetchScoreAndMetrics = async () => {
+    if (activeGp?.status && activeGp.status !== 'approved' && user?.role !== 'admin') {
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
       const res = await axios.get(`${API_BASE}/indicators/score`);
@@ -87,7 +94,7 @@ export default function App() {
 
   useEffect(() => {
     fetchScoreAndMetrics();
-  }, [gpVersion]);
+  }, [gpVersion, activeGp?.status]);
 
   useEffect(() => {
     if (isHigherRole) {
@@ -117,6 +124,7 @@ export default function App() {
       ]
     : [
         ...(isOversightUser ? [{ id: 'rollup', label: t('nav.rollup') || 'Roll-Up Dashboard', icon: Layers }] : []),
+        ...(isOfficerOrAdmin ? [{ id: 'onboarding', label: t('nav.onboarding') || 'Onboarding & Import', icon: Upload }] : []),
         { id: 'scorecard', label: t('nav.scorecard'), icon: BarChart3 },
         { id: 'gaps', label: 'A/B/C Priority Gaps', icon: ListFilter },
         { id: 'insights', label: 'AI Insights & RWH', icon: Sparkles },
@@ -151,11 +159,45 @@ export default function App() {
         onOpenReportsModal={() => setReportsDownloadModalOpen(true)}
         onOpenPrivacyModal={() => setPrivacyModalOpen(true)}
         onOpenAdminGPs={() => setAdminGpModalOpen(true)}
+        onOpenRegisterGP={() => setRegisterGpModalOpen(true)}
       />
 
       {routeLgdCode ? (
         <main id="main-content">
           <PublicGPPage onOpenLogin={() => setLoginModalOpen(true)} />
+        </main>
+      ) : activeGp?.status === 'pending' && user?.role !== 'admin' ? (
+        <main id="main-content" className="max-w-2xl mx-auto px-4 py-14">
+          <div
+            data-testid="pending-gp-banner"
+            className="p-8 rounded-3xl bg-white dark:bg-slate-800 border-2 border-amber-300 dark:border-amber-700 shadow-xl text-center space-y-4"
+          >
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center">
+              <AlertCircle className="w-8 h-8" />
+            </div>
+            <h1 className="text-2xl font-black text-slate-900 dark:text-white">
+              {t('onboarding.pendingApprovalTitle')}
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              <strong>{activeGp.name}</strong> (LGD {activeGp.lgd_code}) — {t('onboarding.pendingApprovalDesc')}
+            </p>
+            <div className="flex justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-4 py-2 rounded-xl bg-jjm-600 text-white text-xs font-bold"
+              >
+                {t('onboarding.checkStatusBtn')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLoginModalOpen(true)}
+                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-600 text-xs font-bold"
+              >
+                {t('switchRole')}
+              </button>
+            </div>
+          </div>
         </main>
       ) : (
       <main id="main-content" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
@@ -197,6 +239,16 @@ export default function App() {
         {/* Tab Views */}
         {activeTab === 'rollup' && isOversightUser && (
           <RollupDashboardView key={`rollup_${user?.role}_${user?.scope_level}_${user?.scope_id}`} />
+        )}
+
+        {activeTab === 'onboarding' && isOfficerOrAdmin && !isHigherRole && (
+          <OnboardingWizardView
+            key={`onb_${activeGp?.id}_${gpVersion}`}
+            onDataChanged={() => {
+              fetchScoreAndMetrics();
+              setDataVersion((v) => v + 1);
+            }}
+          />
         )}
 
         {activeTab === 'scorecard' && (
@@ -356,6 +408,13 @@ export default function App() {
       {loginModalOpen && (
         <LoginModal
           onClose={() => setLoginModalOpen(false)}
+        />
+      )}
+
+      {registerGpModalOpen && (
+        <GPRegistrationModal
+          onClose={() => setRegisterGpModalOpen(false)}
+          onRegistered={() => setDataVersion((v) => v + 1)}
         />
       )}
 

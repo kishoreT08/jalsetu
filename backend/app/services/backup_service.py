@@ -35,7 +35,9 @@ from app.models.models import (
     WaterQualityAlert, WaterTestingReminder, DailySupplyVerification,
     WaterLevelLog, RainfallConfig, AssistantNote, AIPendingAction,
     PublicBuilding, WaterBudgetApproval, AIFeedback,
-    GPTheme4Summary, HierarchyRollupSummary, GPScoreSnapshot
+    GPTheme4Summary, HierarchyRollupSummary, GPScoreSnapshot,
+    LgdDirectoryEntry, OtpVerification, GPRegistrationRequest,
+    DataImportBatch, DataImportItem
 )
 from app.services.audit_service import log_audit_event
 
@@ -90,6 +92,11 @@ ORDERED_MODELS = [
     GPTheme4Summary,
     HierarchyRollupSummary,
     GPScoreSnapshot,
+    LgdDirectoryEntry,
+    OtpVerification,
+    GPRegistrationRequest,
+    DataImportBatch,
+    DataImportItem,
 ]
 
 

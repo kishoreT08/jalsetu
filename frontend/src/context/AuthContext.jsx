@@ -341,6 +341,7 @@ export const AuthProvider = ({ children }) => {
         gpVersion,
         login,
         loginAsRole,
+        applySessionFromAuthResponse,
         switchActiveGp,
         navigateToPublicGp,
         exitPublicGpRoute,

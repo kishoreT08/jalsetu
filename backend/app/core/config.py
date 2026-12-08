@@ -70,6 +70,13 @@ class Settings(BaseSettings):
     MANDATORY_INDICATOR_CODES: List[str] = ["IND_02", "IND_05", "IND_07"]
     ROLLUP_REFRESH_INTERVAL_SECONDS: int = int(os.getenv("ROLLUP_REFRESH_INTERVAL_SECONDS", "900"))
 
+    # Phase M3: Onboarding, OTP Stub & Bulk Import Config
+    OTP_PROVIDER: str = os.getenv("OTP_PROVIDER", "stub")
+    OTP_EXPIRY_MINUTES: int = int(os.getenv("OTP_EXPIRY_MINUTES", "10"))
+    MAX_IMPORT_FILE_SIZE_BYTES: int = int(os.getenv("MAX_IMPORT_FILE_SIZE_BYTES", str(5 * 1024 * 1024)))
+    MAX_IMPORT_ROWS: int = int(os.getenv("MAX_IMPORT_ROWS", "5000"))
+    PRIVACY_NOTICE_VERSION: str = "DPDP-2023-M3-v1"
+
     class Config:
         env_file = ".env"
         case_sensitive = True

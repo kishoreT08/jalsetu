@@ -8,7 +8,7 @@ import {
   Globe, Menu, X, CheckCircle2, ChevronDown, Download, Shield, Building2
 } from 'lucide-react';
 
-export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpenLoginModal, onOpenReportsModal, onOpenPrivacyModal, onOpenAdminGPs }) {
+export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpenLoginModal, onOpenReportsModal, onOpenPrivacyModal, onOpenAdminGPs, onOpenRegisterGP }) {
   const { t, i18n } = useTranslation();
   const { user, demoUsers, loginAsRole, isOfficerOrAdmin, isHigherRole, activeGp, allowedGps, publicGps, switchActiveGp } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
@@ -121,6 +121,18 @@ export default function Navbar({ onOpenWeightConfig, onOpenGramSabhaModal, onOpe
               >
                 <Building2 className="w-3.5 h-3.5" />
                 <span className="hidden md:inline">GPs</span>
+              </button>
+            )}
+
+            {onOpenRegisterGP && (
+              <button
+                data-testid="navbar-register-gp-btn"
+                onClick={onOpenRegisterGP}
+                className="hidden md:flex px-2.5 py-1.5 rounded-lg font-bold text-xs items-center space-x-1 bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/40 dark:text-teal-200 border border-teal-200 dark:border-teal-800"
+                title={t('onboarding.registerGpBtn')}
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                <span>{t('onboarding.registerGpBtn')}</span>
               </button>
             )}
             
